@@ -179,7 +179,7 @@ void lcd_update_rect(int x, int y, int width, int height)
 #endif
 
     if (y1_display_is_early_suspended())
-        y1_display_exit_early_suspend();
+        return;
 
 #if LCD_DEPTH == 16
     bool blend_navigation = navigation_fade_active;

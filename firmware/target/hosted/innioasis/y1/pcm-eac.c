@@ -31,6 +31,7 @@
 #include "pcm_sampr.h"
 #include "pcm-internal.h"
 #include "settings.h"
+#include "sound.h"
 #include "pcm_mixer.h"
 #include "pcm_sink.h"
 #include "pcm_sw_volume.h"
@@ -304,11 +305,31 @@ void audiohw_set_volume(int vol_l, int vol_r)
     if (sw_l > 0) sw_l = 0;
     if (sw_r > 0) sw_r = 0;
 
-    pcm_set_master_volume(sw_l, sw_r);
+    int fm_vol_cb = (vol_l + vol_r) / 2;
+
+    if (y1_bt_is_connected() && !y1_bt_is_receiver_mode()) {
+        int min_v = sound_min(SOUND_VOLUME);
+        int max_v = sound_max(SOUND_VOLUME);
+        int span = (max_v > min_v) ? (max_v - min_v) : 800;
+        int abs_vol = (fm_vol_cb <= min_v) ? 0 : (((fm_vol_cb - min_v) * 127 + span / 2) / span);
+        if (abs_vol < 0) abs_vol = 0;
+        if (abs_vol > 127) abs_vol = 127;
+        if ((uint8_t)abs_vol != y1_bt_get_absolute_volume())
+            y1_bt_set_absolute_volume((uint8_t)abs_vol);
+
+        if (y1_bt_has_absolute_volume()) {
+            /* Earbuds/headphones handle attenuation via AVRCP Absolute Volume: keep PCM at unity 0 dBFS */
+            pcm_set_master_volume(0, 0);
+        } else {
+            /* Non-Absolute-Volume BT sink: use full smooth software PCM volume (not wired amp remainder) */
+            pcm_set_master_volume(vol_l > 0 ? 0 : vol_l, vol_r > 0 ? 0 : vol_r);
+        }
+    } else {
+        pcm_set_master_volume(sw_l, sw_r);
+    }
     y1_audio_set_hp_analog_gain(idx_l, idx_r);
 
     /* Apply hardware FM volume (MT6572 AFE_GAIN2 fine dB + MT6627 FM_IOCTL_SETVOL) */
-    int fm_vol_cb = (vol_l + vol_r) / 2;
     y1_audio_set_fm_volume_cb(fm_vol_cb);
     if (y1_fm_is_powered()) {
         int fm_step = (fm_vol_cb <= -740) ? 0 : (((fm_vol_cb + 740) * 15) / 800);

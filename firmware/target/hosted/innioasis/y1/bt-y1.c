@@ -20,8 +20,24 @@
 #include "kernel.h"
 #include "button.h"
 #include "settings.h"
+#include "sound.h"
 #include "bt-y1.h"
 #include "pcm-eac.h"
+
+static void rb_bt_avrcp_volume_changed(uint8_t abs_vol)
+{
+    int min_v = sound_min(SOUND_VOLUME);
+    int max_v = sound_max(SOUND_VOLUME);
+    int vol = min_v + ((int)abs_vol * (max_v - min_v) + 63) / 127;
+    if (vol < min_v) vol = min_v;
+    if (vol > max_v) vol = max_v;
+    global_status.volume = vol;
+    sound_set_volume(vol);
+    /* Notify UI thread to redraw volume indicator immediately (without waking backlight) */
+    sim_enter_irq_handler();
+    button_queue_post(BUTTON_NONE, 0);
+    sim_exit_irq_handler();
+}
 
 static void rb_bt_avrcp_passthrough(uint8_t op_id)
 {
@@ -66,6 +82,7 @@ void y1_bt_rockbox_init(void)
     };
 
     y1_bt_set_callbacks(&cbs);
+    y1_bt_set_volume_callback(rb_bt_avrcp_volume_changed);
     y1_bt_set_receiver_auto_connect(global_settings.bt_receiver_auto_connect);
     y1_bt_set_enabled(global_settings.bt_enabled);
 }

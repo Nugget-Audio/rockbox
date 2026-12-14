@@ -1182,6 +1182,7 @@ static inline int do_backlight(action_last_t *last, action_cur_t *cur, int actio
 #else
     if (!has_flag(last->backlight_mask, SEL_ACTION_ENABLED)
         || (action & (SYS_EVENT|BUTTON_MULTIMEDIA)) != 0
+        || (cur->button & BUTTON_MULTIMEDIA) != 0
         || action == ACTION_REDRAW
         || action == ACTION_NONE)
     {
