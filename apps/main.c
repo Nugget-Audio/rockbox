@@ -531,10 +531,10 @@ static void y1_mod_cmd_tick(void)
     }
     last_audio_st = ast;
 
-    if (global_settings.volume != last_vol) {
+    if (global_status.volume != last_vol) {
         if (last_vol != -9999)
-            y1_mod_publish_int("volume.change", "value", global_settings.volume);
-        last_vol = global_settings.volume;
+            y1_mod_publish_int("volume.change", "value", global_status.volume);
+        last_vol = global_status.volume;
     }
 
     char cmd[32], arg[256];
@@ -564,7 +564,7 @@ static void y1_mod_cmd_tick(void)
             int v = vmin + ((vmax - vmin) * ival) / 100;
             if (v < vmin) v = vmin;
             if (v > vmax) v = vmax;
-            global_settings.volume = v;
+            global_status.volume = v;
             sound_set(SOUND_VOLUME, v);
         } else if (strcmp(cmd, "set_theme") == 0 && arg[0]) {
             char tpath[300];
