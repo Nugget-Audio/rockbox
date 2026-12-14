@@ -506,6 +506,7 @@ MENUITEM_FUNCTION(y1_reboot_to_android_item, 0, ID2P(LANG_REBOOT_TO_ANDROID),
 MENUITEM_SETTING(y1_bt_enable_item, &global_settings.bt_enabled, NULL);
 MENUITEM_SETTING(y1_bt_connected_device_full_volume_item, &global_settings.bt_connected_device_full_volume, NULL);
 MENUITEM_SETTING(y1_modern_scheme_item, &global_settings.y1_modern_scheme, NULL);
+MENUITEM_SETTING(y1_nugget_keyboard_item, &global_settings.y1_nugget_keyboard, NULL);
 MENUITEM_SETTING(y1_ipod_usb_mode_item, &global_settings.y1_ipod_usb_mode, NULL);
 
 static bool keyclick_custom_sound_show_item(char *name, int attr,
@@ -943,7 +944,8 @@ MAKE_MENU(nugget_device_menu, ID2P(LANG_DEVICE), 0, Icon_NOICON,
           &nugget_headphone_menu);
 
 MAKE_MENU(nugget_menu, ID2P(LANG_NUGGET), 0, Icon_NOICON,
-          &nugget_device_menu);
+          &nugget_device_menu,
+          &y1_nugget_keyboard_item);
 
 static int y1_video_select_dir_func(void)
 {

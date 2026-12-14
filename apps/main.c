@@ -446,6 +446,177 @@ static void init_tagcache(void)
 
 #if (CONFIG_PLATFORM & PLATFORM_HOSTED)
 
+#if defined(INNIOASIS_Y1)
+extern void y1_mod_ensure_daemon(void);
+extern void y1_mod_init(const char *app_id);
+extern void y1_rb_mod_publish_track(const char *ev, const char *title, const char *artist,
+                                    const char *album, const char *path,
+                                    unsigned int dur_ms, unsigned int pos_ms, int playing);
+extern int  y1_rb_mod_poll_cmd(char *cmd_out, int cmd_sz, char *arg_out, int arg_sz, int *ival_out);
+
+static void y1_mod_on_track_change(unsigned short id, void *param)
+{
+    (void)id;
+    struct track_event *te = (struct track_event *)param;
+    if (!te || !te->id3) return;
+    struct mp3entry *id3 = te->id3;
+    y1_rb_mod_publish_track("track.start",
+                            id3->title ? id3->title : "",
+                            id3->artist ? id3->artist : "",
+                            id3->album ? id3->album : "",
+                            id3->path,
+                            (unsigned int)id3->length,
+                            (unsigned int)id3->elapsed, 1);
+}
+
+static void y1_mod_on_track_finish(unsigned short id, void *param)
+{
+    (void)id;
+    struct track_event *te = (struct track_event *)param;
+    if (!te || !te->id3) return;
+    struct mp3entry *id3 = te->id3;
+    if (id3->length >= 30000 &&
+        (id3->elapsed >= id3->length / 2 || id3->elapsed >= 240000)) {
+        y1_rb_mod_publish_track("track.complete",
+                                id3->title ? id3->title : "",
+                                id3->artist ? id3->artist : "",
+                                id3->album ? id3->album : "",
+                                id3->path,
+                                (unsigned int)id3->length,
+                                (unsigned int)id3->elapsed, 0);
+    }
+}
+
+extern void y1_mod_publish_int(const char *ev, const char *key, int val);
+extern void y1_mod_publish_kv(const char *ev, const char *key, const char *val);
+
+static void y1_rb_apply_cfg_snippet(const char *snippet)
+{
+    int fd = open("/tmp/y1_mod_cfg.cfg", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) {
+        write(fd, snippet, strlen(snippet));
+        write(fd, "\n", 1);
+        close(fd);
+        settings_load_config("/tmp/y1_mod_cfg.cfg", true);
+        settings_apply(true);
+        settings_apply_skins();
+    }
+}
+
+static void y1_mod_cmd_tick(void)
+{
+    static int div = 0;
+    static int last_audio_st = -1;
+    static int last_vol = -9999;
+    if (++div < HZ / 4) return;
+    div = 0;
+
+    /* Emit live pause/resume & volume change events from Rockbox */
+    int ast = audio_status();
+    if (last_audio_st != -1 && ast != last_audio_st) {
+        struct mp3entry *id3 = audio_current_track();
+        if (id3 && (ast & AUDIO_STATUS_PLAY)) {
+            bool paused = (ast & AUDIO_STATUS_PAUSE) != 0;
+            bool was_paused = (last_audio_st & AUDIO_STATUS_PAUSE) != 0;
+            if (paused != was_paused) {
+                y1_rb_mod_publish_track(paused ? "track.pause" : "track.resume",
+                                        id3->title ? id3->title : "",
+                                        id3->artist ? id3->artist : "",
+                                        id3->album ? id3->album : "",
+                                        id3->path,
+                                        (unsigned int)id3->length,
+                                        (unsigned int)id3->elapsed, paused ? 0 : 1);
+            }
+        }
+    }
+    last_audio_st = ast;
+
+    if (global_settings.volume != last_vol) {
+        if (last_vol != -9999)
+            y1_mod_publish_int("volume.change", "value", global_settings.volume);
+        last_vol = global_settings.volume;
+    }
+
+    char cmd[32], arg[256];
+    int ival = 0;
+    while (y1_rb_mod_poll_cmd(cmd, sizeof(cmd), arg, sizeof(arg), &ival)) {
+        if (strcmp(cmd, "pause") == 0) {
+            audio_pause();
+        } else if (strcmp(cmd, "play") == 0) {
+            audio_resume();
+        } else if (strcmp(cmd, "toggle") == 0) {
+            if (audio_status() & AUDIO_STATUS_PAUSE) audio_resume();
+            else audio_pause();
+        } else if (strcmp(cmd, "next") == 0) {
+            audio_next();
+        } else if (strcmp(cmd, "prev") == 0) {
+            audio_prev();
+        } else if (strcmp(cmd, "seek") == 0) {
+            struct mp3entry *id3 = audio_current_track();
+            if (id3) {
+                long target = (long)id3->elapsed + (long)ival;
+                if (target < 0) target = 0;
+                audio_ff_rewind((unsigned int)target);
+            }
+        } else if (strcmp(cmd, "volume") == 0) {
+            int vmin = sound_min(SOUND_VOLUME);
+            int vmax = sound_max(SOUND_VOLUME);
+            int v = vmin + ((vmax - vmin) * ival) / 100;
+            if (v < vmin) v = vmin;
+            if (v > vmax) v = vmax;
+            global_settings.volume = v;
+            sound_set(SOUND_VOLUME, v);
+        } else if (strcmp(cmd, "set_theme") == 0 && arg[0]) {
+            char tpath[300];
+            if (arg[0] == '/')
+                snprintf(tpath, sizeof(tpath), "%s", arg);
+            else if (strstr(arg, ".cfg"))
+                snprintf(tpath, sizeof(tpath), "/.rockbox/themes/%s", arg);
+            else
+                snprintf(tpath, sizeof(tpath), "/.rockbox/themes/%s.cfg", arg);
+            if (settings_load_config(tpath, true)) {
+                settings_apply_skins();
+                settings_save();
+                y1_mod_publish_kv("theme.change", "theme", tpath);
+            }
+        } else if (strcmp(cmd, "set_setting") == 0 && arg[0]) {
+            y1_rb_apply_cfg_snippet(arg);
+            settings_save();
+        } else if (strcmp(cmd, "set_brightness") == 0) {
+            int bmin = MIN_BRIGHTNESS_SETTING;
+            int bmax = MAX_BRIGHTNESS_SETTING;
+            int b = bmin + ((bmax - bmin) * ival) / 100;
+            if (b < bmin) b = bmin;
+            if (b > bmax) b = bmax;
+            global_settings.brightness = b;
+            backlight_set_brightness(b);
+        } else if (strcmp(cmd, "backlight") == 0) {
+            if (ival) backlight_on();
+            else backlight_off();
+        } else if (strcmp(cmd, "set_shuffle") == 0) {
+            global_settings.playlist_shuffle = (ival != 0);
+            if (ival) playlist_randomise(NULL, current_tick, true);
+            else playlist_sort(NULL, true);
+        } else if (strcmp(cmd, "set_repeat") == 0) {
+            if (ival >= 0 && ival < NUM_REPEAT_MODES) {
+                global_settings.repeat_mode = ival;
+                audio_flush_and_reload_tracks();
+            }
+        } else if (strcmp(cmd, "set_sleep") == 0) {
+            set_sleeptimer_duration(ival);
+        } else if (strcmp(cmd, "takeover.acquire") == 0) {
+            extern void y1_mod_ack_takeover(void);
+            if (strcmp(arg, "audio") == 0) audio_pause();
+            if (strcmp(arg, "screen") == 0) y1_mod_ack_takeover();
+        } else if (strcmp(cmd, "takeover.release") == 0) {
+            if (strcmp(arg, "screen") == 0) lcd_update();
+        } else if (strcmp(cmd, "toast") == 0 && arg[0]) {
+            splash(HZ * 2, arg);
+        }
+    }
+}
+#endif
+
 static void init(void)
 {
     system_init();
@@ -545,6 +716,11 @@ static void init(void)
     y1_boot_boost_finish();
     extern bool y1_system_booted;
     y1_system_booted = true;
+    y1_mod_ensure_daemon();
+    y1_mod_init("rockbox");
+    add_event(PLAYBACK_EVENT_TRACK_CHANGE, y1_mod_on_track_change);
+    add_event(PLAYBACK_EVENT_TRACK_FINISH, y1_mod_on_track_finish);
+    tick_add_task(y1_mod_cmd_tick);
 #endif
 }
 

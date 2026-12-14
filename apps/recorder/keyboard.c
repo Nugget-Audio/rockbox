@@ -43,6 +43,226 @@
 #define O_BINARY 0
 #endif
 
+#ifdef INNIOASIS_Y1
+#include "button.h"
+#if defined(__has_include) && __has_include("liby1.h")
+#include "liby1.h"
+#elif defined(__has_include) && __has_include("../../../!nugget/main/liby1/include/liby1.h")
+#include "../../../!nugget/main/liby1/include/liby1.h"
+#endif
+
+static int y1_rb_kbd_row_len(int layout, int lang, int page, int shift, int row, bool has_globe)
+{
+    int n = 0;
+    if (row == 0 || row == 1) {
+        y1_kbd_row_keys_lang(layout, lang, page, shift, row, &n);
+        return n;
+    }
+    if (row == 2) {
+        y1_kbd_row_keys_lang(layout, lang, page, shift, 2, &n);
+        return n + 2;
+    }
+    return has_globe ? 6 : 5;
+}
+
+static void y1_rb_kbd_draw_key(int x, int y, int w, int h, bool sel, const char *lbl)
+{
+    unsigned bg = sel ? LCD_RGBPACK(0xCC, 0xEB, 0xEB) : LCD_RGBPACK(0xFF, 0xFF, 0xFF);
+    unsigned fg = LCD_RGBPACK(0x30, 0x3F, 0x42);
+    lcd_set_foreground(bg);
+    lcd_fillrect(x, y, w, h);
+    if (sel) {
+        lcd_set_foreground(fg);
+        lcd_drawrect(x, y, w, h);
+        lcd_drawrect(x + 1, y + 1, w - 2, h - 2);
+    }
+    if (lbl && lbl[0]) {
+        int tw = 0, th = 0;
+        lcd_getstringsize(lbl, &tw, &th);
+        lcd_set_background(bg);
+        lcd_set_foreground(fg);
+        lcd_putsxy(x + (w - tw) / 2, y + (h - th) / 2, lbl);
+    }
+}
+
+static int y1_rockbox_figma_kbd(char *text, int buflen, const struct y1_kbd_config *kcfg)
+{
+    bool has_globe = (y1_kbd_enabled_count(kcfg->enabled_langs_mask) > 1);
+    int lang = y1_kbd_first_enabled_lang(kcfg->enabled_langs_mask);
+    int page = 0;
+    int shift = 0; /* page 0: 0=off, 1=one-shot, 2=lock; page 1: 0=nums, 1=more syms */
+    int row = 0, col = 0;
+    int len = (int)strlen(text);
+    int cursor = len;
+    bool done = false;
+    int ret = -1;
+
+    FOR_NB_SCREENS(l)
+        viewportmanager_theme_enable(l, false, NULL);
+    lcd_set_viewport(NULL);
+
+    while (!done) {
+        unsigned bg_col   = LCD_RGBPACK(0xB6, 0xF1, 0xFA);
+        unsigned sheet_col= LCD_RGBPACK(0xEA, 0xFA, 0xFA);
+        unsigned text_col = LCD_RGBPACK(0x30, 0x3F, 0x42);
+
+        lcd_set_background(bg_col);
+        lcd_clear_display();
+
+        lcd_set_background(bg_col);
+        lcd_set_foreground(text_col);
+        lcd_putsxy(24, 24, text);
+        int cw = 0, ch = 0;
+        if (cursor > 0) {
+            char tmp[256];
+            int cl = cursor < (int)sizeof(tmp) - 1 ? cursor : (int)sizeof(tmp) - 1;
+            memcpy(tmp, text, cl);
+            tmp[cl] = '\0';
+            lcd_getstringsize(tmp, &cw, &ch);
+        } else {
+            lcd_getstringsize("A", &cw, &ch);
+            cw = 0;
+        }
+        lcd_set_foreground(text_col);
+        lcd_fillrect(24 + cw + 1, 22, 2, (ch > 16 ? ch : 20));
+
+        int sy = 128;
+        lcd_set_foreground(sheet_col);
+        lcd_fillrect(0, sy, LCD_WIDTH, LCD_HEIGHT - sy);
+
+        int kw = 39, gap = 6, kh = 42;
+        int n0 = 0;
+        const char *const *r0 = y1_kbd_row_keys_lang(kcfg->layout, lang, page, shift, 0, &n0);
+        int x0 = (LCD_WIDTH - (n0 * kw + (n0 - 1) * gap)) / 2, y0 = sy + 16;
+        for (int c = 0; c < n0; c++)
+            y1_rb_kbd_draw_key(x0 + c * (kw + gap), y0, kw, kh, (row == 0 && col == c), r0[c]);
+
+        int n1 = 0;
+        const char *const *r1 = y1_kbd_row_keys_lang(kcfg->layout, lang, page, shift, 1, &n1);
+        int x1 = (LCD_WIDTH - (n1 * kw + (n1 - 1) * gap)) / 2, y1 = y0 + kh + 10;
+        for (int c = 0; c < n1; c++)
+            y1_rb_kbd_draw_key(x1 + c * (kw + gap), y1, kw, kh, (row == 1 && col == c), r1[c]);
+
+        int n2 = 0;
+        const char *const *r2 = y1_kbd_row_keys_lang(kcfg->layout, lang, page, shift, 2, &n2);
+        int x2 = x0, y2 = y1 + kh + 10;
+        const char *sh_lbl = (page == 0 && shift == 2) ? "LOCK" : (shift > 0 ? "SHIFT*" : "SHIFT");
+        y1_rb_kbd_draw_key(x2, y2, 50, kh, (row == 2 && col == 0), sh_lbl);
+        int r2_mid_w = n2 * kw + (n2 - 1) * gap;
+        int cx = (LCD_WIDTH - r2_mid_w) / 2;
+        for (int c = 0; c < n2; c++) {
+            y1_rb_kbd_draw_key(cx, y2, kw, kh, (row == 2 && col == c + 1), r2[c]);
+            cx += kw + gap;
+        }
+        y1_rb_kbd_draw_key(x0 + (n0 * kw + (n0 - 1) * gap) - 50, y2, 50, kh, (row == 2 && col == n2 + 1), "DEL");
+
+        int y3 = y2 + kh + 10, x3 = 20;
+        const char *m_lbl = (page == 1) ? y1_kbd_lang_short(lang) : "123";
+        if (has_globe) {
+            int r3_w[6] = { 42, 50, 30, 30, 177, 81 };
+            const char *r3_lb[6] = { y1_kbd_lang_short(lang), m_lbl, "<", ">", "SPACE", "ENTER" };
+            for (int c = 0; c < 6; c++) {
+                y1_rb_kbd_draw_key(x3, y3, r3_w[c], kh, (row == 3 && col == c), r3_lb[c]);
+                x3 += r3_w[c] + gap;
+            }
+        } else {
+            int r3_w[5] = { 50, 30, 30, 225, 81 };
+            const char *r3_lb[5] = { m_lbl, "<", ">", "SPACE", "ENTER" };
+            for (int c = 0; c < 5; c++) {
+                y1_rb_kbd_draw_key(x3, y3, r3_w[c], kh, (row == 3 && col == c), r3_lb[c]);
+                x3 += r3_w[c] + gap;
+            }
+        }
+        lcd_update();
+
+        int btn = button_get(true);
+        int rlen = y1_rb_kbd_row_len(kcfg->layout, lang, page, shift, row, has_globe);
+        if (btn == BUTTON_MENU) {
+            ret = -1;
+            done = true;
+        } else if (btn == BUTTON_PLAY) {
+            ret = 0;
+            done = true;
+        } else if (btn == BUTTON_SCROLL_FWD) {
+            row = (row + 1) % 4;
+            int nl = y1_rb_kbd_row_len(kcfg->layout, lang, page, shift, row, has_globe);
+            if (col >= nl) col = nl - 1;
+        } else if (btn == BUTTON_SCROLL_BACK) {
+            row = (row + 3) % 4;
+            int nl = y1_rb_kbd_row_len(kcfg->layout, lang, page, shift, row, has_globe);
+            if (col >= nl) col = nl - 1;
+        } else if (btn == BUTTON_RIGHT) {
+            col = (col + 1) % rlen;
+        } else if (btn == BUTTON_LEFT) {
+            col = (col + rlen - 1) % rlen;
+        } else if (btn == BUTTON_SELECT) {
+            const char *ins = NULL;
+            if (row == 0 || row == 1) {
+                int n = 0;
+                const char *const *rk = y1_kbd_row_keys_lang(kcfg->layout, lang, page, shift, row, &n);
+                if (col >= 0 && col < n) ins = rk[col];
+            } else if (row == 2) {
+                int n = 0;
+                const char *const *rk = y1_kbd_row_keys_lang(kcfg->layout, lang, page, shift, 2, &n);
+                if (col == 0) {
+                    if (page == 1) shift = shift ? 0 : 1;
+                    else shift = (shift + 1) % 3;
+                } else if (col == n + 1) {
+                    if (cursor > 0) {
+                        int prev = cursor - 1;
+                        while (prev > 0 && ((unsigned char)text[prev] & 0xC0) == 0x80) prev--;
+                        memmove(text + prev, text + cursor, len - cursor + 1);
+                        len -= (cursor - prev);
+                        cursor = prev;
+                    }
+                } else if (col >= 1 && col <= n) {
+                    ins = rk[col - 1];
+                }
+            } else if (row == 3) {
+                int adj_col = has_globe ? col : (col + 1);
+                if (adj_col == 0) {
+                    lang = y1_kbd_next_enabled_lang(kcfg->enabled_langs_mask, lang);
+                    page = 0;
+                    shift = 0;
+                } else if (adj_col == 1) {
+                    page = page ? 0 : 1;
+                    shift = 0;
+                } else if (adj_col == 2) {
+                    if (cursor > 0) {
+                        cursor--;
+                        while (cursor > 0 && ((unsigned char)text[cursor] & 0xC0) == 0x80) cursor--;
+                    }
+                } else if (adj_col == 3) {
+                    if (cursor < len) {
+                        cursor++;
+                        while (cursor < len && ((unsigned char)text[cursor] & 0xC0) == 0x80) cursor++;
+                    }
+                } else if (adj_col == 4) {
+                    ins = " ";
+                } else if (adj_col == 5) {
+                    ret = 0;
+                    done = true;
+                }
+            }
+            if (ins && ins[0]) {
+                int il = (int)strlen(ins);
+                if (len + il < buflen) {
+                    memmove(text + cursor + il, text + cursor, len - cursor + 1);
+                    memcpy(text + cursor, ins, il);
+                    cursor += il;
+                    len += il;
+                }
+                if (page == 0 && shift == 1) shift = 0;
+            }
+        }
+    }
+
+    FOR_NB_SCREENS(l)
+        viewportmanager_theme_enable(l, true, NULL);
+    return ret;
+}
+#endif /* INNIOASIS_Y1 */
+
 
 #define DEFAULT_MARGIN 6
 #define KBD_BUF_SIZE 500
@@ -451,6 +671,14 @@ static void kbd_move_picker_vertical(struct keyboard_parameters *pm,
 
 int kbd_input(char* text, int buflen, ucschar_t *kbd)
 {
+#ifdef INNIOASIS_Y1
+    if (global_settings.y1_nugget_keyboard)
+    {
+        struct y1_kbd_config kcfg;
+        y1_kbd_get(&kcfg);
+        return y1_rockbox_figma_kbd(text, buflen, &kcfg);
+    }
+#endif
     bool done = false;
     struct keyboard_parameters * const param = kbd_param;
     struct edit_state state;

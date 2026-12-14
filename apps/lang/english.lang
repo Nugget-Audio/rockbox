@@ -18998,6 +18998,20 @@
   </voice>
 </phrase>
 <phrase>
+  id: LANG_Y1_NUGGET_KEYBOARD
+  desc: in Nugget settings menu
+  user: core
+  <source>
+    *: "Keyboard"
+  </source>
+  <dest>
+    *: "Keyboard"
+  </dest>
+  <voice>
+    *: "Keyboard"
+  </voice>
+</phrase>
+<phrase>
   id: LANG_BACKLIGHT_ON_BUTTON_HOLD_TIMEOUT
   desc: in lcd settings
   user: core

@@ -990,6 +990,7 @@ struct user_settings
     int  wired_volume_limit;
     int  bt_volume_limit;
     bool y1_modern_scheme;
+    bool y1_nugget_keyboard;
     char y1_video_dir[MAX_PATHNAME+1];
     int  y1_video_resume;
     int  y1_video_aspect;
