@@ -32,7 +32,9 @@ static void rb_bt_avrcp_volume_changed(uint8_t abs_vol)
     if (vol < min_v) vol = min_v;
     if (vol > max_v) vol = max_v;
     global_status.volume = vol;
+    y1_audio_set_bt_vol_syncing(true);
     sound_set_volume(vol);
+    y1_audio_set_bt_vol_syncing(false);
     /* Notify UI thread to redraw volume indicator immediately (without waking backlight) */
     sim_enter_irq_handler();
     button_queue_post(BUTTON_NONE, 0);

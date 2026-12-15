@@ -184,10 +184,12 @@ void usb_init_device(void)
     if (y1_is_serial_terminal_session())
         return;
 
-    if (usb_detect() == USB_INSERTED)
-        attach_with_pre_sync();
-    else
-        usb_enable(false);
+    /* Never attach mass storage (which unmounts /mnt/sdcard) during early
+       init(): Rockbox still needs /mnt/sdcard/.rockbox mounted for
+       settings_load(), tree_init()/check_rockboxdir(), and theme loading.
+       Once usb_start_monitoring() runs, the USB thread will detect
+       USB_INSERTED and attach storage cleanly via disk_unmount_all(). */
+    usb_enable(false);
 }
 
 int disk_mount_all(void)

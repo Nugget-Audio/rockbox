@@ -339,6 +339,11 @@ static int tree_voice_cb(int selected_item, void * data)
 
 bool check_rockboxdir(void)
 {
+#if defined(INNIOASIS_Y1)
+    extern bool y1_usb_is_storage_attached(void);
+    if (y1_usb_is_storage_attached())
+        return true;
+#endif
     if(!dir_exists(ROCKBOX_DIR))
     {   /* No need to localise this message.
            If .rockbox is missing, it wouldn't work anyway */

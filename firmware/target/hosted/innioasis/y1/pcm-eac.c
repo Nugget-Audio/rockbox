@@ -63,6 +63,12 @@ static pthread_mutex_t pcm_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pcm_cond = PTHREAD_COND_INITIALIZER;
 
 static int pending_vol_l = 0;
+static volatile bool bt_vol_syncing = false;
+
+void y1_audio_set_bt_vol_syncing(bool syncing)
+{
+    bt_vol_syncing = syncing;
+}
 static int pending_vol_r = 0;
 
 static void sink_set_freq(uint16_t freq);
@@ -308,21 +314,32 @@ void audiohw_set_volume(int vol_l, int vol_r)
     int fm_vol_cb = (vol_l + vol_r) / 2;
 
     if (y1_bt_is_connected() && !y1_bt_is_receiver_mode()) {
-        int min_v = sound_min(SOUND_VOLUME);
-        int max_v = sound_max(SOUND_VOLUME);
+        /* sound_min/max(SOUND_VOLUME) are in dB (-74..+6), whereas vol_l/vol_r
+         * and fm_vol_cb are in centibels (tenth-dB, -740..+60). */
+        int min_v = sound_min(SOUND_VOLUME) * 10;
+        int max_v = sound_max(SOUND_VOLUME) * 10;
         int span = (max_v > min_v) ? (max_v - min_v) : 800;
         int abs_vol = (fm_vol_cb <= min_v) ? 0 : (((fm_vol_cb - min_v) * 127 + span / 2) / span);
         if (abs_vol < 0) abs_vol = 0;
         if (abs_vol > 127) abs_vol = 127;
-        if ((uint8_t)abs_vol != y1_bt_get_absolute_volume())
+        if (!bt_vol_syncing)
             y1_bt_set_absolute_volume((uint8_t)abs_vol);
 
         if (y1_bt_has_absolute_volume()) {
-            /* Earbuds/headphones handle attenuation via AVRCP Absolute Volume: keep PCM at unity 0 dBFS */
-            pcm_set_master_volume(0, 0);
+            /* Earbuds/headphones handle attenuation via AVRCP Absolute Volume:
+             * keep PCM at unity 0 dBFS (mute only at minimum volume). */
+            if (fm_vol_cb <= min_v)
+                pcm_set_master_volume(PCM_MUTE_LEVEL, PCM_MUTE_LEVEL);
+            else
+                pcm_set_master_volume(0, 0);
         } else {
-            /* Non-Absolute-Volume BT sink: use full smooth software PCM volume (not wired amp remainder) */
-            pcm_set_master_volume(vol_l > 0 ? 0 : vol_l, vol_r > 0 ? 0 : vol_r);
+            /* Non-Absolute-Volume BT sink: map full volume range smoothly
+             * across -48.0 dB .. 0.0 dB so there is no dead zone at top or bottom. */
+            int bt_l = (vol_l <= min_v) ? PCM_MUTE_LEVEL : (-480 + ((vol_l - min_v) * 480) / span);
+            int bt_r = (vol_r <= min_v) ? PCM_MUTE_LEVEL : (-480 + ((vol_r - min_v) * 480) / span);
+            if (bt_l > 0) bt_l = 0;
+            if (bt_r > 0) bt_r = 0;
+            pcm_set_master_volume(bt_l, bt_r);
         }
     } else {
         pcm_set_master_volume(sw_l, sw_r);

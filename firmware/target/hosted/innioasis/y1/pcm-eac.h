@@ -24,5 +24,6 @@ int  y1_get_effective_mic_source(void);
 #endif
 
 void y1_transparency_apply_enabled(bool enable);
+void y1_audio_set_bt_vol_syncing(bool syncing);
 
 #endif
