@@ -581,8 +581,6 @@ int button_read_device(BDATA)
                                 }
                             }
                         }
-                        if (!raw_wake_key)
-                            raw_wake_key = true;
                     }
                 }
             }
@@ -610,8 +608,7 @@ int button_read_device(BDATA)
         extern void lcd_awake(void);
         if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
             if (!global_settings.bl_selective_actions || is_keys_locked() ||
-                (newly_pressed & BUTTON_SELECT) ||
-                (mem_resumed && raw_wake_key && newly_pressed == 0 && button_bitmap == 0)) {
+                (newly_pressed & BUTTON_SELECT)) {
                 y1_power_set_idle_sleep(false);
                 lcd_awake();
                 backlight_on();

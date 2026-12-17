@@ -1208,7 +1208,7 @@ static inline int do_backlight(action_last_t *last, action_cur_t *cur, int actio
     {
         filtered = is_action_filtered(action, last->backlight_mask, cur->context);
 #if defined(INNIOASIS_Y1)
-        if (!filtered && cur->button == BUTTON_PLAY &&
+        if (!filtered && (cur->button & ~(BUTTON_REL | BUTTON_REPEAT)) == BUTTON_PLAY &&
             has_flag(last->backlight_mask, SEL_ACTION_PLAY))
             filtered = true;
 #endif
