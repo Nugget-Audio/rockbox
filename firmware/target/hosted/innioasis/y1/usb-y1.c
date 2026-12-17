@@ -133,7 +133,7 @@ int usb_detect(void)
     extern void reset_poweroff_timer(void);
 
     long now = current_tick;
-    long interval = y1_display_is_early_suspended() ? HZ : (HZ / 4); /* 1s screen-off, 250ms screen-on */
+    long interval = y1_display_is_early_suspended() ? (5 * HZ) : (HZ / 2); /* 5s screen-off, 500ms screen-on */
 
     if (last_usb_check_tick == 0 || !TIME_BEFORE(now, last_usb_check_tick + interval))
     {
@@ -148,8 +148,6 @@ int usb_detect(void)
         if ((!prev_present && cached_present) || (!prev_vbus && cached_vbus))
         {
             y1_power_set_idle_sleep(false);
-            if (y1_display_is_early_suspended())
-                lcd_awake();
             backlight_on();
             buttonlight_on();
             reset_poweroff_timer();

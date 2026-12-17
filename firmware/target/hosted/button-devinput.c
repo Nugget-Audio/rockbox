@@ -609,8 +609,11 @@ int button_read_device(BDATA)
         if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
             if (!global_settings.bl_selective_actions || is_keys_locked() ||
                 (newly_pressed & BUTTON_SELECT)) {
+                /* Only release mem-suspend wakelock and post backlight_on() here;
+                 * never call lcd_awake()/lcd_enable(true) directly from tick_worker
+                 * IRQ context (holding sim_irq_mtx), which can deadlock with
+                 * backlight_thread / send_event(LCD_EVENT_ACTIVATION). */
                 y1_power_set_idle_sleep(false);
-                lcd_awake();
                 backlight_on();
                 buttonlight_on();
                 if (!is_keys_locked() && global_settings.bl_filter_first_keypress) {

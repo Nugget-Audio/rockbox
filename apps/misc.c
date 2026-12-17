@@ -811,6 +811,9 @@ static void y1_output_profile_apply(bool is_bt)
 
 void y1_bt_process_pending_audio_events(void)
 {
+    extern void y1_bt_apply_pending_volume(void);
+    y1_bt_apply_pending_volume();
+
     int pending = y1_bt_audio_pending_event;
     if (!pending)
         return;

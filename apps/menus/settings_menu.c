@@ -572,17 +572,35 @@ static const char *y1_bt_get_localized_status(void)
         case Y1_BT_STATE_IDLE:       return (const char *)str(LANG_Y1_BT_STATUS_READY);
         case Y1_BT_STATE_SCANNING:   return (const char *)str(LANG_Y1_BT_SEARCHING);
         case Y1_BT_STATE_CONNECTING: return (const char *)str(LANG_Y1_BT_CONNECTING_STATUS);
-        case Y1_BT_STATE_CONNECTED:
-            snprintf(status_buf, sizeof(status_buf), "%s: %s",
-                     str(LANG_Y1_BT_CONNECTED_SHORT), dev_name);
+        case Y1_BT_STATE_CONNECTED: {
+            int l_pct = -1, r_pct = -1, c_pct = -1;
+            int bat = y1_bt_get_battery_percent();
+            if (y1_bt_get_airpods_battery(&l_pct, &r_pct, &c_pct)) {
+                snprintf(status_buf, sizeof(status_buf), "%s: %s (L:%d%% R:%d%% C:%d%%)",
+                         str(LANG_Y1_BT_CONNECTED_SHORT), dev_name,
+                         l_pct >= 0 ? l_pct : 0, r_pct >= 0 ? r_pct : 0, c_pct >= 0 ? c_pct : 0);
+            } else if (bat >= 0) {
+                snprintf(status_buf, sizeof(status_buf), "%s: %s (%d%%)",
+                         str(LANG_Y1_BT_CONNECTED_SHORT), dev_name, bat);
+            } else {
+                snprintf(status_buf, sizeof(status_buf), "%s: %s",
+                         str(LANG_Y1_BT_CONNECTED_SHORT), dev_name);
+            }
             return status_buf;
+        }
         case Y1_BT_STATE_STREAMING: {
             int codec = y1_bt_get_active_device_codec();
             const char *codec_str = (codec == Y1_BT_CODEC_AAC) ? "AAC" :
                                     (codec == Y1_BT_CODEC_SBC_XQ) ? "SBC XQ" : "SBC";
-            snprintf(status_buf, sizeof(status_buf), "%s (%s): %s",
-                     str(LANG_Y1_BT_STATUS_STREAMING),
-                     codec_str, dev_name);
+            int bat = y1_bt_get_battery_percent();
+            if (bat >= 0) {
+                snprintf(status_buf, sizeof(status_buf), "%s (%s, %d%%): %s",
+                         str(LANG_Y1_BT_STATUS_STREAMING), codec_str, bat, dev_name);
+            } else {
+                snprintf(status_buf, sizeof(status_buf), "%s (%s): %s",
+                         str(LANG_Y1_BT_STATUS_STREAMING),
+                         codec_str, dev_name);
+            }
             return status_buf;
         }
         case Y1_BT_STATE_ERROR:      return (const char *)str(LANG_Y1_BT_STATUS_ERROR);

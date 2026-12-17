@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/resource.h>
 #include <time.h>
 
 #include "system.h"
@@ -395,6 +396,10 @@ bool y1_audio_suspend_if_idle(void)
 static void *pcm_worker(void *arg)
 {
     (void)arg;
+    /* Use elevated SCHED_OTHER nice instead of SCHED_FIFO 80 so pcm_worker can
+     * never starve UI, tick_worker, backlight_thread, or bt_worker_thread on
+     * single-core 299 MHz. */
+    setpriority(PRIO_PROCESS, 0, -6);
 
     while (!pcm_thread_exit)
     {
@@ -586,8 +591,10 @@ static void *pcm_worker(void *arg)
 
                 size_t max_chunk = bt_active ? 8192 : 32768;
                 size_t chunk = remaining > max_chunk ? max_chunk : (remaining & ~3);
-                if (chunk == 0)
+                if (chunk == 0) {
+                    remaining = 0;
                     break;
+                }
 
                 ssize_t written;
                 if (bt_active) {
@@ -686,25 +693,23 @@ static int play_lock_recursion = -10000;
 
 static void sink_lock(void)
 {
+    pthread_mutex_lock(&pcm_mtx);
     ++play_lock_recursion;
     if (play_lock_recursion == 1)
-    {
-        pthread_mutex_lock(&pcm_mtx);
         dma_locked = 1;
-        pthread_mutex_unlock(&pcm_mtx);
-    }
+    pthread_mutex_unlock(&pcm_mtx);
 }
 
 static void sink_unlock(void)
 {
+    pthread_mutex_lock(&pcm_mtx);
     --play_lock_recursion;
     if (play_lock_recursion == 0)
     {
-        pthread_mutex_lock(&pcm_mtx);
         dma_locked = 0;
         pthread_cond_signal(&pcm_cond);
-        pthread_mutex_unlock(&pcm_mtx);
     }
+    pthread_mutex_unlock(&pcm_mtx);
 }
 
 static void sink_dma_init(void)
@@ -723,9 +728,6 @@ static void sink_dma_init(void)
     dma_locked = 1;
     play_lock_recursion = -10000;
     pthread_create(&pcm_thread, NULL, pcm_worker, NULL);
-    struct sched_param sp;
-    sp.sched_priority = 80;
-    pthread_setschedparam(pcm_thread, SCHED_FIFO, &sp);
 }
 
 static void sink_dma_postinit(void)

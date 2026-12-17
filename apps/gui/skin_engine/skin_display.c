@@ -875,14 +875,20 @@ int skin_wait_for_action(enum skinnable_screens skin, int context, int timeout)
             FOR_NB_SCREENS(i)
                 if (skin_get_gwps(skin, i)->data->peak_meter_enabled)
                     skin_update(skin, i, SKIN_REFRESH_PEAK_METER);
-            next_pm_refresh += HZ / PEAK_METER_FPS;
+            next_pm_refresh = current_tick + HZ / PEAK_METER_FPS;
         }
 
         if ((fading || pending) && TIME_AFTER(current_tick, next_fade_refresh))
         {
+#ifdef HAVE_LCD_ENABLE
+            if (!lcd_active())
+                break;
+#endif
             FOR_NB_SCREENS(i)
                 skin_update(skin, i, SKIN_REFRESH_ALL);
-            next_fade_refresh += MAX(1, HZ / 20);
+            /* Advance from current_tick (not +=) so slow redraws on single-core
+             * 299 MHz never trigger back-to-back SKIN_REFRESH_ALL storms. */
+            next_fade_refresh = current_tick + MAX(1, HZ / 15);
             fading = dynamic_colors_fading();
             pending = dynamic_colors_pending();
         }

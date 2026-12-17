@@ -215,7 +215,9 @@ static void start_fade(unsigned int new_accent, unsigned int new_dominant,
 
 static void extract_colors(const struct bitmap *bmp)
 {
-    if (!bmp->data || bmp->width <= 0 || bmp->height <= 0)
+    if (!bmp || !bmp->data || bmp->width <= 0 || bmp->height <= 0 ||
+        bmp->width > 2048 || bmp->height > 2048 ||
+        bmp->format != FORMAT_NATIVE)
         return;
 
     fb_data *pixels = (fb_data *)bmp->data;
@@ -619,8 +621,8 @@ void dynamic_colors_check_extraction(int aa_slot)
     int handle = playback_current_aa_hid(aa_slot);
     if (handle >= 0)
     {
-        struct bitmap *bmp;
-        if (bufgetdata(handle, 0, (void *)&bmp) > 0)
+        struct bitmap *bmp = NULL;
+        if (bufgetdata(handle, 0, (void *)&bmp) >= (ssize_t)sizeof(struct bitmap) && bmp)
             extract_colors(bmp);
         needs_extraction = false;
     }

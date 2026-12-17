@@ -186,8 +186,6 @@ void backlight_hw_on(void)
         {
             int target_br = y1_get_effective_brightness();
             int hw_val = (target_br * 255) / 100;
-            if (hw_val < 8)
-                hw_val = 8;
             write_bl_hw(hw_val);
         }
 #endif
@@ -199,8 +197,6 @@ void backlight_hw_on(void)
 #if defined(BACKLIGHT_INNIOASIS)
         int target_br = y1_get_effective_brightness();
         int hw_val = (target_br * 255) / 100;
-        if (hw_val < 8)
-            hw_val = 8;
         write_bl_hw(hw_val);
 #endif
     }
