@@ -984,7 +984,6 @@ struct user_settings
     bool bt_receiver_auto_start;
     bool bt_receiver_auto_connect;
     bool bt_receiver_full_volume;
-    bool bt_connected_device_full_volume;
     bool output_profiles_enabled;
     bool output_profile_auto_remember;
     int  wired_volume_limit;

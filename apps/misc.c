@@ -829,15 +829,8 @@ void y1_bt_process_pending_audio_events(void)
         }
         y1_output_profile_apply(true);
 
-        int dev_vol = 0;
-        if (global_settings.bt_connected_device_full_volume)
+        int dev_vol = y1_bt_get_active_device_volume();
         {
-            dev_vol = 0;
-            y1_bt_store_active_volume(0);
-        }
-        else
-        {
-            dev_vol = y1_bt_get_active_device_volume();
             int lim = global_settings.output_profiles_enabled
                 ? global_settings.bt_volume_limit : sound_max(SOUND_VOLUME);
             if (dev_vol > lim)
@@ -1271,9 +1264,7 @@ void setvol(void)
     {
         int lim = global_settings.output_profiles_enabled
             ? global_settings.bt_volume_limit : sound_max(SOUND_VOLUME);
-        if (global_settings.bt_connected_device_full_volume)
-            global_status.volume = 0;
-        else if (global_status.volume > lim)
+        if (global_status.volume > lim)
             global_status.volume = lim;
         y1_bt_store_active_volume(global_status.volume);
     }
@@ -1380,18 +1371,6 @@ void adjust_volume(int steps)
 
 void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
 {
-#if defined(INNIOASIS_Y1)
-    if (global_settings.bt_connected_device_full_volume && y1_bt_a2dp_is_streaming())
-    {
-        /* Lock volume at maximum and do not allow adjustment */
-        if (global_status.volume != 0)
-        {
-            global_status.volume = 0;
-            setvol();
-        }
-        return;
-    }
-#endif
     switch (mode)
     {
     case VOLUME_ADJUST_PERCEPTUAL:

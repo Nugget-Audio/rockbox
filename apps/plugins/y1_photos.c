@@ -209,6 +209,8 @@ static void blit_rgb565_to_viewport(const uint16_t *src, int sw, int sh,
     int vw = vp->width;
     int vh = vp->height;
     if (vw <= 0 || vh <= 0) return;
+    if (vw > LCD_WIDTH) vw = LCD_WIDTH;
+    if (vh > LCD_HEIGHT) vh = LCD_HEIGHT;
 
     int base_w, base_h;
     if (scale_mode == 1) { /* Fill */
@@ -297,7 +299,6 @@ static void view_photos_loop(int start_idx)
     int idx = start_idx;
     if (idx < 0 || idx >= g_photo_count) idx = 0;
 
-    bool show_sb = rb->global_settings->y1_photo_show_statusbar;
     int scale_mode = rb->global_settings->y1_photo_scale;
     int slide_sec = rb->global_settings->y1_photo_slideshow;
     bool slideshow_on = (slide_sec > 0);
@@ -307,26 +308,14 @@ static void view_photos_loop(int start_idx)
     long last_slide_tick = *rb->current_tick;
     bool need_redraw = true;
 
+    /* Hide status bar while viewing photos; enable ONCE outside the loop so we
+     * never overflow Rockbox's viewportmanager stack on rapid zoom/scroll. */
     struct viewport vp;
+    rb->viewportmanager_theme_enable(SCREEN_MAIN, false, NULL);
+    rb->viewport_set_fullscreen(&vp, SCREEN_MAIN);
+
     while (1) {
         if (need_redraw) {
-            rb->viewportmanager_theme_enable(SCREEN_MAIN, show_sb, &vp);
-            if (show_sb) {
-                char title_buf[128];
-                if (pan_mode)
-                    rb->snprintf(title_buf, sizeof(title_buf), "[PAN %d%%] %s (%d/%d)",
-                                 zoom_pct, g_photos[idx].name, idx + 1, g_photo_count);
-                else if (zoom_pct > 100)
-                    rb->snprintf(title_buf, sizeof(title_buf), "[%d%%] %s (%d/%d)",
-                                 zoom_pct, g_photos[idx].name, idx + 1, g_photo_count);
-                else
-                    rb->snprintf(title_buf, sizeof(title_buf), "%s (%d/%d)",
-                                 g_photos[idx].name, idx + 1, g_photo_count);
-                rb->sb_set_title_text(title_buf, Icon_Folder, SCREEN_MAIN);
-                rb->send_event(GUI_EVENT_ACTIONUPDATE, NULL);
-            } else {
-                rb->viewport_set_fullscreen(&vp, SCREEN_MAIN);
-            }
             if (load_photo_entry_rgb565(idx, &g_photos[idx])) {
                 clamp_pan(&pan_x, &pan_y, &vp, g_cur_photo_w, g_cur_photo_h, scale_mode, zoom_pct);
                 blit_rgb565_to_viewport(g_cur_photo_rgb, g_cur_photo_w, g_cur_photo_h,
@@ -354,22 +343,28 @@ static void view_photos_loop(int start_idx)
             continue;
         }
 
-        /* Scroll wheel ALWAYS zooms in/out (100%..400%) */
-        if (btn == BUTTON_SCROLL_FWD) {
-            if (zoom_pct < 400) {
-                zoom_pct += 25;
-                need_redraw = true;
+        /* Scroll wheel ALWAYS zooms in/out (100%..400%); coalesce rapid ticks */
+        if (btn == BUTTON_SCROLL_FWD || btn == BUTTON_SCROLL_BACK) {
+            int delta = (btn == BUTTON_SCROLL_FWD) ? 25 : -25;
+            while (1) {
+                int next_btn = rb->button_get(false);
+                if (next_btn == BUTTON_SCROLL_FWD)
+                    delta += 25;
+                else if (next_btn == BUTTON_SCROLL_BACK)
+                    delta -= 25;
+                else
+                    break;
             }
-            continue;
-        } else if (btn == BUTTON_SCROLL_BACK) {
-            if (zoom_pct > 100) {
-                zoom_pct -= 25;
-                if (zoom_pct <= 100) {
-                    zoom_pct = 100;
-                    pan_x = 0;
-                    pan_y = 0;
-                    pan_mode = false;
-                }
+            int new_zoom = zoom_pct + delta;
+            if (new_zoom > 400) new_zoom = 400;
+            if (new_zoom <= 100) {
+                new_zoom = 100;
+                pan_x = 0;
+                pan_y = 0;
+                pan_mode = false;
+            }
+            if (new_zoom != zoom_pct) {
+                zoom_pct = new_zoom;
                 need_redraw = true;
             }
             continue;

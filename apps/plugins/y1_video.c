@@ -37,6 +37,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <time.h>
+#include <signal.h>
 #include <sys/stat.h>
 
 #define Y1_VIDEO_LIB_PATH    "/mnt/sdcard/.system/lib/liby1video.so"

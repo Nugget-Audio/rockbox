@@ -504,7 +504,6 @@ MENUITEM_FUNCTION(y1_reboot_to_android_item, 0, ID2P(LANG_REBOOT_TO_ANDROID),
                   y1_reboot_to_android_action, NULL, Icon_System_menu);
 
 MENUITEM_SETTING(y1_bt_enable_item, &global_settings.bt_enabled, NULL);
-MENUITEM_SETTING(y1_bt_connected_device_full_volume_item, &global_settings.bt_connected_device_full_volume, NULL);
 MENUITEM_SETTING(y1_modern_scheme_item, &global_settings.y1_modern_scheme, NULL);
 MENUITEM_SETTING(y1_nugget_keyboard_item, &global_settings.y1_nugget_keyboard, NULL);
 MENUITEM_SETTING(y1_ipod_usb_mode_item, &global_settings.y1_ipod_usb_mode, NULL);
@@ -932,7 +931,6 @@ MENUITEM_FUNCTION(y1_bt_disconnect_item, 0, ID2P(LANG_Y1_BT_DISCONNECT),
 
 MAKE_MENU(nugget_bluetooth_menu, ID2P(LANG_Y1_BLUETOOTH), 0, Icon_NOICON,
           &y1_bt_enable_item,
-          &y1_bt_connected_device_full_volume_item,
           &y1_bt_codec_item,
           &y1_bt_status_item,
           &y1_bt_paired_item,

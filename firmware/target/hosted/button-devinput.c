@@ -122,6 +122,24 @@ static bool y1_enable_center_button_wakeup(int event_number)
     return true;
 }
 
+static unsigned long y1_read_wake_irq_count(void)
+{
+    FILE *f = fopen("/proc/interrupts", "r");
+    if (!f)
+        return 0;
+    unsigned long total = 0;
+    char line[160];
+    while (fgets(line, sizeof(line), f)) {
+        if (strstr(line, "mtk-kpd") || strstr(line, "EINT")) {
+            char *colon = strchr(line, ':');
+            if (colon)
+                total += strtoul(colon + 1, NULL, 10);
+        }
+    }
+    fclose(f);
+    return total;
+}
+
 bool button_center_wakeup_available(void)
 {
     return center_button_wakeup_enabled;
@@ -371,6 +389,7 @@ int button_read_device(BDATA)
 #endif
 #if defined(INNIOASIS_Y1)
     bool raw_wake_key = false;
+    bool select_wake = false;
 #endif
 
 #ifdef BUTTON_DELAY_RELEASE
@@ -526,6 +545,8 @@ int button_read_device(BDATA)
      * (e.g. KEY_POWER or consumed GPIO wake) did not emit a mapped EV_KEY:
      * CLOCK_MONOTONIC freezes during mem suspend while CLOCK_REALTIME ticks. */
     bool mem_resumed = false;
+    static unsigned long prev_wake_irqs = 0;
+    static bool have_wake_irqs = false;
     {
         static bool have_prev_delta = false;
         static int64_t prev_delta_ns = 0;
@@ -541,6 +562,10 @@ int button_read_device(BDATA)
             }
             prev_delta_ns = delta_ns;
             have_prev_delta = true;
+        }
+        if (y1_display_is_early_suspended() && !mem_resumed) {
+            prev_wake_irqs = y1_read_wake_irq_count();
+            have_wake_irqs = true;
         }
     }
 
@@ -582,15 +607,24 @@ int button_read_device(BDATA)
                         !is_accdet_dev[i]) {
                         struct input_event wev;
                         while (read(poll_fds[i].fd, &wev, sizeof(wev)) == (int)sizeof(wev)) {
-                            if (wev.type == EV_KEY && wev.value) {
-                                raw_wake_key = true;
+                            if (wev.type == EV_KEY) {
                                 int wb = button_map(wev.code);
 #ifdef HAVE_SCROLLWHEEL
                                 wb &= ~(BUTTON_SCROLL_BACK | BUTTON_SCROLL_FWD);
 #endif
-                                if (wb) {
-                                    button_bitmap |= wb;
-                                    newly_pressed |= wb;
+                                if (wb == BUTTON_SELECT) {
+                                    raw_wake_key = true;
+                                    select_wake = true;
+                                    if (wev.value) {
+                                        button_bitmap |= wb;
+                                        newly_pressed |= wb;
+                                    }
+                                } else if (wev.value) {
+                                    raw_wake_key = true;
+                                    if (wb) {
+                                        button_bitmap |= wb;
+                                        newly_pressed |= wb;
+                                    }
                                 }
                             }
                         }
@@ -598,6 +632,18 @@ int button_read_device(BDATA)
                 }
                 if (raw_wake_key)
                     break;
+            }
+            if (!raw_wake_key && have_wake_irqs) {
+                /* On MT6572, the Center button wakes the SoC from mem suspend via
+                 * EINT/mtk-kpd and the kernel wakeup handler consumes the IRQ
+                 * without emitting EV_KEY. Check /proc/interrupts to distinguish
+                 * a real Center/EINT wake from a background GPT/RTC timer wake. */
+                unsigned long cur_wake_irqs = y1_read_wake_irq_count();
+                if (cur_wake_irqs != prev_wake_irqs) {
+                    prev_wake_irqs = cur_wake_irqs;
+                    raw_wake_key = true;
+                    select_wake = true;
+                }
             }
             if (!raw_wake_key) {
                 extern bool y1_playback_active(void);
@@ -626,11 +672,15 @@ int button_read_device(BDATA)
             extern void lcd_awake(void);
             if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
                 if (!global_settings.bl_selective_actions || is_keys_locked() ||
-                    (newly_pressed & BUTTON_SELECT)) {
+                    select_wake || (newly_pressed & BUTTON_SELECT)) {
                     /* Only release mem-suspend wakelock and post backlight_on() here;
                      * never call lcd_awake()/lcd_enable(true) directly from tick_worker
                      * IRQ context (holding sim_irq_mtx), which can deadlock with
                      * backlight_thread / send_event(LCD_EVENT_ACTIVATION). */
+                    y1_logf("[button-devinput] wake: select=%d raw=%d newly=0x%x early=%d sleep=%d\n",
+                            select_wake ? 1 : 0, raw_wake_key ? 1 : 0, newly_pressed,
+                            y1_display_is_early_suspended() ? 1 : 0,
+                            y1_is_screen_sleeping() ? 1 : 0);
                     y1_power_set_idle_sleep(false);
                     backlight_on_ignore(false, 0);
                     backlight_on();
