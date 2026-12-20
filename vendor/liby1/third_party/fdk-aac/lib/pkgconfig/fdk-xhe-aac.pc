@@ -1,0 +1,11 @@
+prefix=/mnt/c/Users/dakirb/Documents/rom/!nugget/main/liby1/third_party/fdk-aac
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: Fraunhofer FDK xHE AAC Encoder Library
+Description: xHE AAC encoder library
+Version: 3.0.0
+Libs: -L${libdir} -lfdk-xhe-aac -lm 
+Libs.private: 
+Cflags: -I${includedir}

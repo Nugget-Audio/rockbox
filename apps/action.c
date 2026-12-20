@@ -253,8 +253,10 @@ static bool is_action_filtered(int action, unsigned int mask, int context)
 */
 static bool is_action_discarded(action_cur_t *cur, bool filtered, long *tick)
 {
+    static int last_filtered_btn = 0;
     bool ret = true;
     bool completed = (cur->button & (BUTTON_REPEAT | BUTTON_REL)) != 0;
+    int raw_btn = cur->button & ~(BUTTON_REPEAT | BUTTON_REL);
 
 #ifdef HAVE_SCROLLWHEEL
     /* Scrollwheel doesn't generate release events  */
@@ -265,18 +267,20 @@ static bool is_action_discarded(action_cur_t *cur, bool filtered, long *tick)
     if (filtered && cur->action != ACTION_UNKNOWN)
     {
         *tick = current_tick + ACTION_FILTER_TICKS;
+        last_filtered_btn = raw_btn;
     }
     /* has button been released/repeat or is this the only action it could be */
     if (completed || !cur->is_prebutton)
     {
         /* if the action is not filtered and this isn't just a
-        * key release event then return false
+        * key release event of the previously filtered button then return false
         * keeping action, and reset tick
         */
-        if (!filtered && *tick < current_tick)
+        if (!filtered && (*tick < current_tick || (raw_btn != 0 && raw_btn != last_filtered_btn)))
         {
             *tick = 0;
-             ret  = false;
+            last_filtered_btn = 0;
+            ret  = false;
         }
     }
 

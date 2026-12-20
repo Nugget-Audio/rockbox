@@ -563,7 +563,20 @@ int button_read_device(BDATA)
             && wheel_ticks == 0
 #endif
            ) {
-            if (poll(poll_fds, num_devices, 100) > 0) {
+            /* Loop up to 150ms so non-key events (EV_SYN/EV_MSC) on any input
+             * device cannot cut the debounce wait short before KEY_OK arrives. */
+            struct timespec dl_start, dl_now;
+            clock_gettime(CLOCK_MONOTONIC, &dl_start);
+            for (;;) {
+                clock_gettime(CLOCK_MONOTONIC, &dl_now);
+                int elapsed_ms = (int)((dl_now.tv_sec - dl_start.tv_sec) * 1000 +
+                                       (dl_now.tv_nsec - dl_start.tv_nsec) / 1000000);
+                int rem_ms = 150 - elapsed_ms;
+                if (rem_ms <= 0)
+                    break;
+                int pr = poll(poll_fds, num_devices, rem_ms);
+                if (pr <= 0)
+                    break;
                 for (int i = 0; i < num_devices; i++) {
                     if (poll_fds[i].fd >= 0 && (poll_fds[i].revents & POLLIN) &&
                         !is_accdet_dev[i]) {
@@ -583,6 +596,8 @@ int button_read_device(BDATA)
                         }
                     }
                 }
+                if (raw_wake_key)
+                    break;
             }
             if (!raw_wake_key) {
                 extern bool y1_playback_active(void);
@@ -597,45 +612,53 @@ int button_read_device(BDATA)
     /* Grab userspace wakelock and turn backlight on immediately on any real
      * wake input so a single click wakes the screen even after deep sleep,
      * unless selective backlight actions are active. */
-    if ((raw_wake_key || newly_pressed != 0
+    {
+        extern bool y1_is_screen_sleeping(void);
+        bool screen_asleep = y1_display_is_early_suspended() || y1_is_screen_sleeping();
+        if ((raw_wake_key || newly_pressed != 0
 #ifdef HAVE_SCROLLWHEEL
-         || wheel_ticks != 0
+             || wheel_ticks != 0
 #endif
-        ) && y1_display_is_early_suspended()) {
-        extern bool is_keys_locked(void);
-        extern bool y1_playback_active(void);
-        extern bool y1_audio_suspend_if_idle(void);
-        extern void lcd_awake(void);
-        if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
-            if (!global_settings.bl_selective_actions || is_keys_locked() ||
-                (newly_pressed & BUTTON_SELECT)) {
-                /* Only release mem-suspend wakelock and post backlight_on() here;
-                 * never call lcd_awake()/lcd_enable(true) directly from tick_worker
-                 * IRQ context (holding sim_irq_mtx), which can deadlock with
-                 * backlight_thread / send_event(LCD_EVENT_ACTIVATION). */
-                y1_power_set_idle_sleep(false);
-                backlight_on();
-                buttonlight_on();
-                if (!is_keys_locked() && global_settings.bl_filter_first_keypress) {
-                    int filter_mask = global_settings.bl_selective_actions
-                                      ? (newly_pressed & BUTTON_SELECT)
-                                      : newly_pressed;
-                    if (filter_mask) {
-                        button_bitmap &= ~filter_mask;
-                        pending_release &= ~filter_mask;
-                        if (!pending_release)
-                            pending_release_ticks = 0;
+            ) && screen_asleep) {
+            extern bool is_keys_locked(void);
+            extern bool y1_playback_active(void);
+            extern bool y1_audio_suspend_if_idle(void);
+            extern void lcd_awake(void);
+            if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
+                if (!global_settings.bl_selective_actions || is_keys_locked() ||
+                    (newly_pressed & BUTTON_SELECT)) {
+                    /* Only release mem-suspend wakelock and post backlight_on() here;
+                     * never call lcd_awake()/lcd_enable(true) directly from tick_worker
+                     * IRQ context (holding sim_irq_mtx), which can deadlock with
+                     * backlight_thread / send_event(LCD_EVENT_ACTIVATION). */
+                    y1_power_set_idle_sleep(false);
+                    backlight_on_ignore(false, 0);
+                    backlight_on();
+#ifdef HAVE_BUTTON_LIGHT
+                    buttonlight_on_ignore(false, 0);
+#endif
+                    buttonlight_on();
+                    if (!is_keys_locked() && global_settings.bl_filter_first_keypress) {
+                        int filter_mask = global_settings.bl_selective_actions
+                                          ? (newly_pressed & BUTTON_SELECT)
+                                          : newly_pressed;
+                        if (filter_mask) {
+                            button_bitmap &= ~filter_mask;
+                            pending_release &= ~filter_mask;
+                            if (!pending_release)
+                                pending_release_ticks = 0;
+                        }
                     }
+                    reset_poweroff_timer();
+                } else if (mem_resumed && !y1_playback_active() && y1_audio_suspend_if_idle()) {
+                    /* Selective backlight ignored this key: return to sleep without leaking rockbox_active */
+                    y1_power_set_idle_sleep(true);
                 }
-                reset_poweroff_timer();
             } else if (mem_resumed && !y1_playback_active() && y1_audio_suspend_if_idle()) {
-                /* Selective backlight ignored this key: return to sleep without leaking rockbox_active */
+                /* Locked in HOLD with backlight-on-hold=off: go right back to sleep
+                 * without grabbing rockbox_active wakelock. */
                 y1_power_set_idle_sleep(true);
             }
-        } else if (mem_resumed && !y1_playback_active() && y1_audio_suspend_if_idle()) {
-            /* Locked in HOLD with backlight-on-hold=off: go right back to sleep
-             * without grabbing rockbox_active wakelock. */
-            y1_power_set_idle_sleep(true);
         }
     }
 #endif

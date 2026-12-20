@@ -137,7 +137,7 @@ int y1_fb_init(void)
      * MTKFB_POWERON re-enables CG_MMSYS1 clocks while later "mem" writes become
      * a 3->3 no-op, preventing mtkfb_early_suspend() from gating CG_MMSYS1 and
      * permanently blocking SPM Deep Idle. */
-    y1_sysfs_write("/sys/power/wake_lock", "rockbox_active\n");
+    y1_sysfs_write("/sys/power/wake_lock", "nugget_active\n");
     y1_sysfs_write("/sys/power/state", "on\n");
     early_suspended = false;
 
@@ -584,68 +584,12 @@ static void y1_pmic_set_isink_backlight(int step, int duty, bool force_step)
     }
 }
 
-static void y1_backlight_apply(int val, int gen);
-
-/* Non-zero -> non-zero brightness changes (Quick Screen wheel spinning) are
- * coalesced onto a worker thread so the Rockbox UI thread never blocks on
- * PMIC/PWRAP writes. On/off transitions stay synchronous. */
-static pthread_mutex_t bl_q_mtx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  bl_q_cond = PTHREAD_COND_INITIALIZER;
-static int  bl_q_pending = -1;
-static volatile int bl_gen = 0;
-static bool bl_worker_started = false;
-
-static void *bl_worker_fn(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        pthread_mutex_lock(&bl_q_mtx);
-        while (bl_q_pending < 0)
-            pthread_cond_wait(&bl_q_cond, &bl_q_mtx);
-        int v = bl_q_pending;
-        int g = bl_gen;
-        bl_q_pending = -1;
-        pthread_mutex_unlock(&bl_q_mtx);
-        y1_backlight_apply(v, g);
-    }
-    return NULL;
-}
-
 void y1_backlight_set_raw(int val)
 {
     if (val < 0) val = 0;
     if (val > 255) val = 255;
 
-    pthread_mutex_lock(&bl_q_mtx);
-    if (val > 0 && last_bl_hw_val > 0) {
-        if (!bl_worker_started) {
-            pthread_t t;
-            if (pthread_create(&t, NULL, bl_worker_fn, NULL) == 0) {
-                pthread_detach(t);
-                bl_worker_started = true;
-            }
-        }
-        if (bl_worker_started) {
-            bl_q_pending = val;
-            pthread_cond_signal(&bl_q_cond);
-            pthread_mutex_unlock(&bl_q_mtx);
-            return;
-        }
-    }
-    bl_gen++;
-    bl_q_pending = -1;
-    pthread_mutex_unlock(&bl_q_mtx);
-    y1_backlight_apply(val, -1);
-}
-
-static void y1_backlight_apply(int val, int gen)
-{
     pthread_mutex_lock(&bl_mutex);
-
-    if (gen >= 0 && gen != bl_gen) {
-        pthread_mutex_unlock(&bl_mutex);
-        return;
-    }
 
     if (val == last_bl_hw_val && bl_fd >= 0) {
         pthread_mutex_unlock(&bl_mutex);
@@ -767,7 +711,7 @@ void y1_display_enter_early_suspend(void)
      *   and gates off all 25 MMSYS0/MMSYS1/DBI display clocks
      * - tpd_suspend: puts APT32F touch controller into low-power sleep
      * - mali_early_suspend_handler: powers off Mali-400 GPU */
-    y1_sysfs_write("/sys/power/wake_lock", "rockbox_active\n");
+    y1_sysfs_write("/sys/power/wake_lock", "nugget_active\n");
 
     if (!y1_bt_is_receiver_mode()) {
         y1_sysfs_write("/proc/spm_fs/dpidle", "1 infra_pdn\n");
@@ -796,7 +740,7 @@ void y1_display_exit_early_suspend(void)
     mem_suspend_entered = false;
 
     y1_sysfs_write("/sys/power/autosleep", "off\n");
-    y1_sysfs_write("/sys/power/wake_lock", "rockbox_active\n");
+    y1_sysfs_write("/sys/power/wake_lock", "nugget_active\n");
     y1_cpu_set_screen_off_clamp(false);
 
     if (y1_sysfs_write("/sys/power/state", "on\n")) {
@@ -862,7 +806,7 @@ void y1_power_set_idle_sleep(bool allow_suspend)
         /* Never block on disp_pwr_mtx when waking (may be called from tick_worker
          * IRQ context while backlight_thread holds disp_pwr_mtx in early_suspend). */
         y1_sysfs_write("/sys/power/autosleep", "off\n");
-        y1_sysfs_write("/sys/power/wake_lock", "rockbox_active\n");
+        y1_sysfs_write("/sys/power/wake_lock", "nugget_active\n");
         if (pthread_mutex_trylock(&disp_pwr_mtx) == 0) {
             bool was_mem = mem_suspend_entered;
             mem_suspend_entered = false;
@@ -882,7 +826,7 @@ void y1_power_set_idle_sleep(bool allow_suspend)
         return;
     }
     y1_audio_mark_suspended(true);
-    y1_sysfs_write("/sys/power/wake_unlock", "rockbox_active\n");
+    y1_sysfs_write("/sys/power/wake_unlock", "nugget_active\n");
     y1_sysfs_write("/sys/power/wake_unlock", "y1play\n");
     mem_suspend_entered = true;
     /* Enable kernel autosleep so if a transient kernel wakelock (PMIC/battery/MMC)

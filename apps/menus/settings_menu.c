@@ -721,12 +721,15 @@ static int menu_y1_bt_device_list(bool remove_only)
                 y1_bt_connect_device(target.bdaddr);
                 splashf(HZ, str(LANG_Y1_BT_CONNECTING_FMT), target.name);
 
-                for (int w = 0; w < 14; w++) {
+                for (int w = 0; w < 16; w++) {
                     sleep(HZ / 2);
                     enum y1_bt_state st = y1_bt_get_state();
                     if (st == Y1_BT_STATE_STREAMING || st == Y1_BT_STATE_CONNECTED) {
-                        splashf(HZ, str(LANG_Y1_BT_CONNECTED_FMT), target.name);
-                        break;
+                        const char *cur_name = y1_bt_get_connected_name();
+                        if (cur_name && strcmp(cur_name, target.name) == 0) {
+                            splashf(HZ, str(LANG_Y1_BT_CONNECTED_FMT), target.name);
+                            break;
+                        }
                     }
                 }
                 ui_bt_dev_count = y1_bt_get_paired_devices(ui_bt_devs, Y1_BT_MAX_DEVICES);
