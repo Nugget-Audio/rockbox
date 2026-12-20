@@ -62,6 +62,11 @@ static pthread_mutex_t bt_pcm_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t bt_pcm_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t pcm_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pcm_cond = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t callback_mtx = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t dma_generation = 0;
+
+extern void sim_enter_irq_handler(void);
+extern void sim_exit_irq_handler(void);
 
 static int pending_vol_l = 0;
 static volatile bool bt_vol_syncing = false;
@@ -545,17 +550,47 @@ static void *pcm_worker(void *arg)
             continue;
         }
 
-        if (pcm_size == 0)
+        const void *cur_data = NULL;
+        size_t cur_size = 0;
+        uint64_t my_gen = 0;
+        bool callback_busy = false;
+
+        /* Enter simulated IRQ context before calling pcm_play_dma_complete_callback()
+         * so its internal disable_irq_save()/restore_irq() calls (via queue_post /
+         * pcmbuf) cannot race with Rockbox's main/audio thread and leave
+         * interrupt_level permanently stuck at HIGHEST_IRQ_LEVEL. Use trylock on
+         * callback_mtx so we never AB-BA deadlock with sink_lock() -> disable_irq(). */
+        sim_enter_irq_handler();
+        if (pthread_mutex_trylock(&callback_mtx) == 0)
         {
-            if (!pcm_play_dma_complete_callback(PCM_DMAST_OK, &pcm_data, &pcm_size))
+            if (dma_stopped == 0 && dma_locked == 0 && !pcm_thread_exit)
             {
-                usleep(10000);
-                continue;
+                if (pcm_size == 0)
+                {
+                    if (pcm_play_dma_complete_callback(PCM_DMAST_OK, &pcm_data, &pcm_size))
+                        pcm_play_dma_status_callback(PCM_DMAST_STARTED);
+                }
+                pthread_mutex_lock(&pcm_mtx);
+                cur_data = pcm_data;
+                cur_size = pcm_size;
+                my_gen = dma_generation;
+                pthread_mutex_unlock(&pcm_mtx);
             }
-            pcm_play_dma_status_callback(PCM_DMAST_STARTED);
+            pthread_mutex_unlock(&callback_mtx);
+        }
+        else
+        {
+            callback_busy = true;
+        }
+        sim_exit_irq_handler();
+
+        if (!cur_data || cur_size == 0)
+        {
+            usleep(callback_busy ? 2000 : 10000);
+            continue;
         }
 
-        if (pcm_data && pcm_size > 0 && dma_stopped == 0 && !pcm_thread_exit)
+        if (dma_stopped == 0 && !pcm_thread_exit)
         {
             bool bt_routed = y1_bt_tx_routed();
             if (bt_routed) {
@@ -568,10 +603,10 @@ static void *pcm_worker(void *arg)
             }
         }
 
-        if ((y1_audio_is_open() || y1_bt_tx_routed()) && pcm_data && pcm_size > 0)
+        if (y1_audio_is_open() || y1_bt_tx_routed())
         {
-            const char *buf = (const char *)pcm_data;
-            size_t remaining = pcm_size;
+            const char *buf = (const char *)cur_data;
+            size_t remaining = cur_size;
 
             while (remaining > 0 && dma_stopped == 0 && dma_locked == 0 && !pcm_thread_exit)
             {
@@ -589,7 +624,8 @@ static void *pcm_worker(void *arg)
                     y1_audio_set_output_enabled(true);
                 }
 
-                size_t max_chunk = bt_active ? 8192 : 32768;
+                /* Match MeUI's 4096-frame (16384-byte, ~93ms @ 44.1kHz) write chunk */
+                size_t max_chunk = 16384;
                 size_t chunk = remaining > max_chunk ? max_chunk : (remaining & ~3);
                 if (chunk == 0) {
                     remaining = 0;
@@ -669,16 +705,21 @@ static void *pcm_worker(void *arg)
                 }
             }
 
-            if (dma_stopped == 1 || pcm_thread_exit)
+            pthread_mutex_lock(&pcm_mtx);
+            if (dma_generation == my_gen)
             {
-                pcm_size = 0;
-                pcm_data = NULL;
+                if (dma_stopped == 1 || pcm_thread_exit)
+                {
+                    pcm_size = 0;
+                    pcm_data = NULL;
+                }
+                else
+                {
+                    pcm_data = buf;
+                    pcm_size = remaining;
+                }
             }
-            else
-            {
-                pcm_data = buf;
-                pcm_size = remaining;
-            }
+            pthread_mutex_unlock(&pcm_mtx);
         }
         else
         {
@@ -693,23 +734,25 @@ static int play_lock_recursion = -10000;
 
 static void sink_lock(void)
 {
-    pthread_mutex_lock(&pcm_mtx);
-    ++play_lock_recursion;
-    if (play_lock_recursion == 1)
+    if (++play_lock_recursion == 1)
+    {
+        pthread_mutex_lock(&callback_mtx);
+        pthread_mutex_lock(&pcm_mtx);
         dma_locked = 1;
-    pthread_mutex_unlock(&pcm_mtx);
+        pthread_mutex_unlock(&pcm_mtx);
+    }
 }
 
 static void sink_unlock(void)
 {
-    pthread_mutex_lock(&pcm_mtx);
-    --play_lock_recursion;
-    if (play_lock_recursion == 0)
+    if (--play_lock_recursion == 0)
     {
+        pthread_mutex_lock(&pcm_mtx);
         dma_locked = 0;
         pthread_cond_signal(&pcm_cond);
+        pthread_mutex_unlock(&pcm_mtx);
+        pthread_mutex_unlock(&callback_mtx);
     }
-    pthread_mutex_unlock(&pcm_mtx);
 }
 
 static void sink_dma_init(void)
@@ -743,20 +786,22 @@ static void sink_set_freq(uint16_t freq)
     unsigned long sampr = (freq < HW_NUM_FREQ) ? hw_freq_sampr[freq] : freq;
     pthread_mutex_lock(&pcm_mtx);
     current_sampr = sampr;
-    if (y1_audio_is_open() && audio_output_enabled) {
+    bool open = y1_audio_is_open() && audio_output_enabled;
+    pthread_mutex_unlock(&pcm_mtx);
+    if (open) {
         y1_audio_set_sample_rate(sampr);
     }
-    pthread_mutex_unlock(&pcm_mtx);
 }
 
 static void sink_dma_start(const void *addr, size_t size)
 {
-    pcm_data = addr;
-    pcm_size = size;
     if (!y1_bt_is_receiver_mode())
         y1_audio_set_deep_idle(true);
 
     pthread_mutex_lock(&pcm_mtx);
+    dma_generation++;
+    pcm_data = addr;
+    pcm_size = size;
     idle_sleep_pending = false;
     dma_stopped = 0;
     pthread_mutex_unlock(&pcm_mtx);
@@ -779,6 +824,7 @@ static void sink_dma_start(const void *addr, size_t size)
 static void sink_dma_stop(void)
 {
     pthread_mutex_lock(&pcm_mtx);
+    dma_generation++;
     bt_pace_us = 0;
     dma_stopped = 1;
     pcm_data = NULL;
@@ -920,7 +966,10 @@ static void *rec_worker(void *arg)
                     pthread_mutex_unlock(&rec_mtx);
                     void *next_data = NULL;
                     size_t next_size = 0;
-                    if (!pcm_rec_dma_complete_callback(PCM_DMAST_OK, &next_data, &next_size))
+                    sim_enter_irq_handler();
+                    bool has_next = pcm_rec_dma_complete_callback(PCM_DMAST_OK, &next_data, &next_size);
+                    sim_exit_irq_handler();
+                    if (!has_next)
                     {
                         pthread_mutex_lock(&rec_mtx);
                         rec_thread_running = false;

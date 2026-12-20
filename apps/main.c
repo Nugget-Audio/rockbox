@@ -503,13 +503,13 @@ static void y1_rb_apply_cfg_snippet(const char *snippet)
     }
 }
 
-static void y1_mod_cmd_tick(void)
+static long y1_mod_stack[(DEFAULT_STACK_SIZE + 0x1000) / sizeof(long)];
+static const char y1_mod_thread_name[] = "y1_mod";
+
+static void y1_mod_cmd_poll_once(void)
 {
-    static int div = 0;
     static int last_audio_st = -1;
     static int last_vol = -9999;
-    if (++div < HZ / 4) return;
-    div = 0;
 
     /* Emit live pause/resume & volume change events from Rockbox */
     int ast = audio_status();
@@ -611,8 +611,16 @@ static void y1_mod_cmd_tick(void)
         } else if (strcmp(cmd, "takeover.release") == 0) {
             if (strcmp(arg, "screen") == 0) lcd_update();
         } else if (strcmp(cmd, "toast") == 0 && arg[0]) {
-            splash(HZ * 2, arg);
+            splashf(HZ * 2, "%s", arg);
         }
+    }
+}
+
+static void y1_mod_cmd_thread(void)
+{
+    while (1) {
+        sleep(HZ / 4);
+        y1_mod_cmd_poll_once();
     }
 }
 #endif
@@ -720,7 +728,8 @@ static void init(void)
     y1_mod_init("rockbox");
     add_event(PLAYBACK_EVENT_TRACK_CHANGE, y1_mod_on_track_change);
     add_event(PLAYBACK_EVENT_TRACK_FINISH, y1_mod_on_track_finish);
-    tick_add_task(y1_mod_cmd_tick);
+    create_thread(y1_mod_cmd_thread, y1_mod_stack, sizeof(y1_mod_stack), 0,
+                  y1_mod_thread_name IF_PRIO(, PRIORITY_BACKGROUND) IF_COP(, CPU));
 #endif
 }
 

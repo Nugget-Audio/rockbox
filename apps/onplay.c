@@ -1025,13 +1025,15 @@ static bool prepare_database_sel(void *param)
 
 static bool onplay_load_plugin(void *param)
 {
+    bool is_pf = (strcmp((const char*)param, "pictureflow") == 0);
 #ifdef HAVE_TAGCACHE
-    if (!prepare_database_sel(param))
+    if (!prepare_database_sel(param) && !is_pf)
         return false;
 #endif
     int ret;
-    if (strcmp((const char*)param, "pictureflow") == 0)
-        ret = plugin_load(PLUGIN_DEMOS_DIR "/pictureflow.rock", selected_file.path);
+    if (is_pf)
+        ret = plugin_load(PLUGIN_DEMOS_DIR "/pictureflow.rock",
+                          (selected_file.path && selected_file.path[0]) ? selected_file.path : NULL);
     else
         ret = filetype_load_plugin((const char*)param, selected_file.path);
     if (ret == PLUGIN_USB_CONNECTED)

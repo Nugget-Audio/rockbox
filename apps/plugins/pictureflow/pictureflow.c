@@ -3483,6 +3483,14 @@ static void render_all_slides(void)
 
     int nleft = pf_cfg.num_slides;
     int nright = pf_cfg.num_slides;
+#ifdef INNIOASIS_Y1
+    /* At 299 MHz, cap side slides to 3 during active scroll/transition animations
+     * to cut perspective-warp CPU cost nearly in half while keeping full depth at rest. */
+    if (step != 0) {
+        if (nleft > 3) nleft = 3;
+        if (nright > 3) nright = 3;
+    }
+#endif
 
     int alpha;
     int index;
@@ -5543,6 +5551,11 @@ static int pictureflow_main(void)
                 update_scroll_animation();
                 render_all_slides();
                 instant_update = true;
+#ifdef INNIOASIS_Y1
+                /* Pace animation at ~30 FPS so 299 MHz single-core stays responsive
+                 * and never starves audio/Bluetooth threads. */
+                rb->sleep(HZ / 30);
+#endif
                 break;
             case pf_cover_in:
                 update_cover_in_animation();
@@ -5550,12 +5563,18 @@ static int pictureflow_main(void)
                     continue;
                 render_all_slides();
                 instant_update = true;
+#ifdef INNIOASIS_Y1
+                rb->sleep(HZ / 30);
+#endif
                 break;
             case pf_cover_out:
                 show_tracks_while_browsing = false;
                 update_cover_out_animation();
                 render_all_slides();
                 instant_update = true;
+#ifdef INNIOASIS_Y1
+                rb->sleep(HZ / 30);
+#endif
                 break;
             case pf_show_tracks:
                 if (show_tracks_while_browsing)
