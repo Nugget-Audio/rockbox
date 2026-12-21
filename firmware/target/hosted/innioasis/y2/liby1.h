@@ -56,6 +56,10 @@ int  y1_init(void);
 /** Shut down liby1 subsystems cleanly. */
 void y1_shutdown(void);
 
+/** Runtime device identity (e.g. "y1"/"Innioasis Y1", "y2"/"Innioasis Y2"). */
+const char *y1_device_id(void);
+const char *y1_device_name(void);
+
 /** Low-level sysfs/procfs helpers. */
 bool y1_sysfs_write(const char *path, const char *val);
 bool y1_sysfs_write_int(const char *path, int val);
@@ -112,6 +116,32 @@ void y1_fb_flip(void);
 
 /** Enable/disable display controller eco_mode (/proc/dispsys/eco_mode). */
 void y1_fb_set_eco_mode(bool eco_on);
+
+/** Set display refresh FPS cap (<0 = uncapped, 0 = static/0 FPS, 1..60 = cap). */
+void y1_fb_set_fps_cap(int fps);
+int  y1_fb_get_fps_cap(void);
+
+/** Night Shift (mode: 0=Off, 1=On, 2=Auto; intensity: 0..100%; start/end: 0..23h). */
+void y1_display_set_night_shift(int mode, int intensity_pct, int start_hour, int end_hour);
+void y1_display_get_night_shift(int *mode, int *intensity_pct, int *start_hour, int *end_hour);
+
+/** Extra software dimming (0..80%) for lower brightness below hardware 1/255. */
+void y1_display_set_extra_dim(int pct);
+int  y1_display_get_extra_dim(void);
+
+/**
+ * Display accessibility & software picture controls (applied to RGB565 & XRGB8888):
+ * - invert: 0=Off, 1=Invert colors
+ * - color_filter: 0=Off, 1=Grayscale, 2=Protanopia, 3=Deuteranopia, 4=Tritanopia
+ * - overlay_mode: 0=Off, 1=Red, 2=Amber, 3=Green, 4=Blue, 5=Sepia
+ * - overlay_opacity: 0..80%
+ * - sw_contrast: 50..200% (100=normal)
+ * - sw_brightness: -50..+50 (0=normal)
+ */
+void y1_display_set_color_fx(int invert, int color_filter, int overlay_mode,
+                             int overlay_opacity, int sw_contrast, int sw_brightness);
+void y1_display_get_color_fx(int *invert, int *color_filter, int *overlay_mode,
+                             int *overlay_opacity, int *sw_contrast, int *sw_brightness);
 
 /** Convert 16-bit RGB565 pixel to 32-bit hardware XRGB8888 format via LUT. */
 uint32_t y1_fb_rgb565_to_xrgb8888(uint16_t px);
@@ -223,6 +253,7 @@ bool y1_wheel_pads_available(void);
 void y1_wheel_pads_set_enabled(bool enable);
 bool y1_wheel_pads_is_enabled(void);
 int  y1_wheel_pads_read_mask(void);
+bool y1_wheel_pads_is_touched(void);
 int  y1_wheel_pads_poll_delta(int *out_steps, int steps_per_rev);
 int  y1_wheel_pads_get_angle_q4(void);  /* 0..4095 (0..360 deg), -1 if untouched */
 int  y1_wheel_pads_get_angle_deg(void); /* 0..359 deg, -1 if untouched */
@@ -251,6 +282,7 @@ bool y1_wheel_button_allowed(uint32_t btn);
 int  y1_jack_get_raw_state(void);
 bool y1_jack_is_inserted(void);
 bool y1_jack_has_mic(void);
+bool y1_jack_is_settled(uint32_t settle_ms);
 
 /* =========================================================================
  * 5. Audio (MT6572 /dev/eac AFE + MT6323 PMIC DAC / Headphone Amp / ADC)
@@ -298,9 +330,20 @@ void y1_audio_set_recording_pga_db(int gain_db);
 bool y1_audio_rec_start(enum y1_audio_rec_source source, unsigned long sample_rate);
 ssize_t y1_audio_rec_read(void *pcm_stereo_s16, size_t bytes);
 void y1_audio_rec_stop(void);
+bool y1_audio_rec_is_active(void);
 
 /** Route MT6627 FM I2S / MRG audio to MT6572 AFE Downlink (headphones). */
 void y1_audio_set_fm_route(bool enable);
+/** Set FM digital gain in centibels (-740 = mute .. 0 = 0 dB). */
+void y1_audio_set_fm_volume_cb(int vol_cb);
+
+/** Low-latency hardware Transparency Mode (wired earphone TRRS mic -> headphone DAC).
+ *  Does not support Bluetooth; returns false if BT TX is connected or no wired headphones. */
+bool y1_audio_set_transparency(bool enable, int level_pct);
+bool y1_audio_get_transparency(void);
+void y1_audio_set_transparency_volume(int level_pct);
+void y1_audio_on_jack_unplug(void);
+void y1_audio_on_jack_settled(void);
 
 /** Direct MT6323 PMIC analog register & MT6572 AFE register access via /dev/eac. */
 int  y1_pmic_read_reg(uint32_t offset);
@@ -313,9 +356,11 @@ void y1_pmic_tune_accdet_debounce(void);
  * ========================================================================= */
 
 int  y1_fm_power(bool on);
+bool y1_fm_is_powered(void);
 int  y1_fm_tune(int freq_hz); /* e.g. 87500000 to 108000000 */
 int  y1_fm_seek(int freq_hz, bool up);
 int  y1_fm_get_freq(void);
+int  y1_fm_set_volume(int vol_0_15);
 int  y1_fm_set_mute(bool mute);
 bool y1_fm_is_muted(void);
 int  y1_fm_get_rssi(void);
@@ -334,7 +379,10 @@ bool y1_usb_check_host_ejected(void);
 bool y1_usb_reattach_if_ejected(void);
 bool y1_usb_is_serial_active(void);
 void y1_usb_tune_performance(bool enable);
-bool y1_rtc_set_time(time_t t);
+/* Set system clock, hardware RTC, and 64-bit persistent rtc.dat (Y2038-safe). */
+bool y1_rtc_set_time(int64_t t);
+/* Read current 64-bit Unix epoch seconds (Y2038-safe even on 32-bit Linux 3.4). */
+int64_t y1_rtc_get_time(void);
 bool y1_usb_sync_clock_from_sdcard(void);
 
 /* =========================================================================
@@ -519,6 +567,78 @@ void y1_bt_start_mic(void);
 void y1_bt_stop_mic(void);
 ssize_t y1_bt_read_mic_pcm(void *out_buf, size_t max_bytes);
 
+/* AVRCP 1.4/1.5 Absolute Volume Sync (0..127) */
+void y1_bt_set_volume_callback(void (*cb)(uint8_t abs_vol));
+bool y1_bt_set_absolute_volume(uint8_t abs_vol);
+uint8_t y1_bt_get_absolute_volume(void);
+bool y1_bt_has_absolute_volume(void);
+int  y1_bt_get_battery_percent(void);
+bool y1_bt_get_airpods_battery(int *left_pct, int *right_pct, int *case_pct);
+void y1_cpu_set_dynamic_max_mhz(int mhz);
+int  y1_cpu_get_dynamic_max_mhz(void);
+void y1_power_set_fast_charge(bool enable);
+void y1_power_set_charge_limit(int pct);
+void y1_power_apply_charge_policy(void);
+void y1_audio_set_dma_buffer_kb(int kb);
+int  y1_audio_get_dma_buffer_kb(void);
+
+/* UI Sound Effects (Keyclick / Wrap / End / Alert) */
+enum y1_sfx_id {
+    Y1_SFX_CLICK = 0,
+    Y1_SFX_WRAP  = 1,
+    Y1_SFX_END   = 2,
+    Y1_SFX_ALERT = 3,
+};
+
+void y1_sfx_set_config(bool enabled, int volume_pct);
+void y1_sfx_get_config(bool *enabled_out, int *volume_pct_out);
+void y1_sfx_reload_config(void);
+void y1_sfx_play(enum y1_sfx_id id);
+
+/* Multi-device Connection Management (up to Y1_BT_MAX_CONNECTIONS concurrent links) */
+#define Y1_BT_MAX_CONNECTIONS 4
+
+struct y1_bt_conn_info {
+    uint8_t  bdaddr[6];
+    char     name[64];
+    uint16_t handle;
+    bool     is_le;
+    uint8_t  addr_type; /* 0 = public, 1 = random (LE only) */
+    bool     is_audio;  /* true for primary A2DP/AVRCP audio link */
+};
+
+int  y1_bt_get_connected_devices(struct y1_bt_conn_info *out_conns, int max_conns);
+int  y1_bt_get_connected_count(void);
+int  y1_bt_connect_aux_device(const uint8_t bdaddr[6]);
+void y1_bt_disconnect_device(const uint8_t bdaddr[6]);
+
+/* Bluetooth 4.0 Low Energy (BLE) + GATT / HOGP (HID over GATT) */
+#define Y1_BT_BLE_MAX_DEVICES 24
+
+struct y1_bt_ble_device {
+    uint8_t  bdaddr[6];
+    uint8_t  addr_type; /* 0 = public, 1 = random */
+    char     name[64];
+    int8_t   rssi;
+    bool     has_hid;   /* Advertises HID-over-GATT service (0x1812) */
+    bool     connected;
+    uint16_t handle;
+};
+
+int  y1_bt_ble_start_scan(void);
+void y1_bt_ble_stop_scan(void);
+bool y1_bt_ble_is_scanning(void);
+int  y1_bt_ble_get_devices(struct y1_bt_ble_device *out_devs, int max_devs);
+int  y1_bt_ble_connect(const uint8_t bdaddr[6], uint8_t addr_type);
+void y1_bt_ble_disconnect(const uint8_t bdaddr[6]);
+bool y1_bt_ble_gatt_write(const uint8_t bdaddr[6], uint16_t handle,
+                          const uint8_t *data, size_t len, bool without_response);
+bool y1_bt_ble_gatt_read(const uint8_t bdaddr[6], uint16_t handle);
+void y1_bt_set_ble_notify_callback(void (*cb)(const uint8_t bdaddr[6],
+                                              uint16_t handle,
+                                              const uint8_t *data,
+                                              size_t len));
+
 /* =========================================================================
  * 10. Wi-Fi (MT6572 CONNSYS /dev/wmtWifi & wlan0)
  * ========================================================================= */
@@ -562,6 +682,128 @@ int  y1_wifi_get_networks(struct y1_wifi_network *out_nets, int max_nets);
 int  y1_wifi_connect(const char *ssid, const char *psk);
 void y1_wifi_disconnect(void);
 void y1_wifi_forget(const char *ssid);
+
+/* =========================================================================
+ * 11. Nugget Modules IPC Bus (Software <-> Background Lua Modules Daemon)
+ * ========================================================================= */
+
+#define Y1_MOD_EVENT_SOCK_NAME "nugget_mod.sock"
+
+struct y1_mod_track {
+    char     title[160];
+    char     artist[128];
+    char     album[128];
+    char     album_artist[128];
+    char     path[256];      /* File path or video_id / URI */
+    uint32_t duration_ms;
+    uint32_t position_ms;
+    uint32_t track_num;
+    bool     playing;
+    bool     explicit_flag;
+};
+
+struct y1_mod_cmd {
+    char cmd[32];    /* "play","pause","toggle","next","prev","seek","volume","toast","open_url","custom" */
+    char arg[256];   /* String argument (toast text, URL, custom payload) */
+    int  ival;       /* Integer argument (seek_ms, volume_pct, etc.) */
+    char from[48];   /* Source module id */
+};
+
+/* Initialize module bus for a Software app (e.g. "meui", "rockbox", "ytm", "browser") */
+void y1_mod_init(const char *app_id);
+void y1_mod_shutdown(void);
+
+/* Ensure nugget-modd background daemon is running (safe to call from init/ConfigApp/apps) */
+void y1_mod_ensure_daemon(void);
+
+/* Publish arbitrary JSON event to nugget-modd (non-blocking, fire-and-forget) */
+void y1_mod_publish_raw(const char *json_payload);
+
+/* Publish structured playback & lifecycle events */
+void y1_mod_publish_track(const char *event_name, const struct y1_mod_track *tr);
+void y1_mod_publish_kv(const char *event_name, const char *key, const char *val);
+void y1_mod_publish_int(const char *event_name, const char *key, int val);
+
+/* Control commands for ConfigApp -> nugget-modd */
+void y1_mod_send_control(const char *event_name, const char *module_id, const char *action_name);
+
+/* Poll incoming command sent by a Module to this Software app (non-blocking, returns true if cmd received) */
+bool y1_mod_poll_cmd(struct y1_mod_cmd *out_cmd);
+
+/* Clean Screen/Input/Audio Takeover handoff between Software and a Module */
+bool y1_mod_is_screen_taken(void);
+void y1_mod_ack_takeover(void);
+
+/* =========================================================================
+ * 12. System-Wide Accessibility Settings (shared across all software)
+ * ========================================================================= */
+enum y1_hc_mode {
+    Y1_HC_OFF   = 0,
+    Y1_HC_LIGHT = 1,
+    Y1_HC_DARK  = 2,
+    Y1_HC_AMBER = 3,
+    Y1_HC_MONO  = 4
+};
+
+struct y1_a11y_config {
+    int  high_contrast_mode; /* 0=Off, 1=Light HC, 2=Dark HC, 3=Amber HC, 4=Monochrome */
+    bool reduce_motion;      /* Replace sliding animations with subtle crossfades */
+    bool button_shapes;      /* Highlight/underline interactive buttons */
+    int  font_scale_pct;     /* 85..130% global font size scale (default 100) */
+    int  marquee_speed_px;   /* 45..180 px/s marquee scroll speed (default 90) */
+    int  audio_limit_pct;    /* 30..100% max audio output level (default 100) */
+    bool mono_audio;         /* Sum L+R channels to mono */
+    int  audio_balance;      /* -100 (Left) .. 0 (Center) .. +100 (Right) */
+    int  long_press_ms;      /* 300..2000 ms (default 600) */
+};
+
+void  y1_a11y_get(struct y1_a11y_config *out);
+void  y1_a11y_set(const struct y1_a11y_config *cfg);
+void  y1_a11y_reload(void);
+bool  y1_a11y_high_contrast(void);
+int   y1_a11y_high_contrast_mode(void);
+bool  y1_a11y_reduce_motion(void);
+bool  y1_a11y_button_shapes(void);
+int   y1_a11y_font_scale_pct(void);
+float y1_a11y_font_scale(void);
+int   y1_a11y_marquee_speed_px(void);
+int   y1_a11y_long_press_ms(void);
+bool  y1_a11y_audio_dsp_active(void);
+void  y1_a11y_process_pcm(int16_t *stereo_s16, size_t frames);
+
+/* =========================================================================
+ * 13. System-Wide Keyboard Configuration (shared across all software)
+ * ========================================================================= */
+enum y1_kbd_layout {
+    Y1_KBD_QWERTY = 0,
+    Y1_KBD_AZERTY = 1,
+    Y1_KBD_QWERTZ = 2,
+    Y1_KBD_DVORAK = 3
+};
+
+enum y1_kbd_lang_id {
+    Y1_KBD_LANG_ID_EN = 0,
+    Y1_KBD_LANG_ID_KO = 1,
+    Y1_KBD_LANG_ID_ZH = 2,
+    Y1_KBD_LANG_ID_COUNT
+};
+
+struct y1_kbd_config {
+    int      layout;             /* enum y1_kbd_layout */
+    uint32_t enabled_langs_mask; /* Bitmask of (1u << enum y1_kbd_lang_id) */
+};
+
+void        y1_kbd_get(struct y1_kbd_config *out);
+void        y1_kbd_set(const struct y1_kbd_config *cfg);
+int         y1_kbd_lang_count(void);
+const char *y1_kbd_lang_name(int lang_id);
+const char *y1_kbd_lang_short(int lang_id);
+int         y1_kbd_enabled_count(uint32_t mask);
+int         y1_kbd_first_enabled_lang(uint32_t mask);
+int         y1_kbd_next_enabled_lang(uint32_t mask, int cur_lang);
+/* page: 0 = typing (letters), 1 = symbols/numbers. shift_state: 0 = normal, 1/2 = shifted */
+const char *const *y1_kbd_row_keys_lang(int layout, int lang_id, int page, int shift_state,
+                                        int row, int *out_count);
 
 #ifdef __cplusplus
 }
