@@ -142,7 +142,11 @@ static int y1_idle_tick_timeout_ms(uint64_t now_ms, uint64_t last_active_ms)
         return 0;
     if (y1_playback_active() || y1_bt_is_receiver_mode())
         return 500;
-    return 30000;
+    /* When in true kernel mem suspend, CLOCK_MONOTONIC is frozen so a 50ms
+     * poll timeout causes 0 wakeups during sleep while guaranteeing <=50ms
+     * detection of consumed mtk-kpd/EINT wake IRQs before pm_autosleep
+     * re-suspends the SoC. */
+    return y1_power_is_mem_suspended() ? 50 : 200;
 }
 #endif
 
@@ -170,13 +174,17 @@ static void *tick_worker(void *arg)
             long ticks_elapsed = (long)(elapsed_ms / iv_ms);
             if (ticks_elapsed < 1)
                 ticks_elapsed = 1;
-            if (ev > 0 || y1_button_hold_active())
+            if (ev > 0 || y1_button_hold_active() ||
+                elapsed_ms > (uint64_t)sleep_ms + 200ULL)
                 last_active_ms = after_ms;
             sim_enter_irq_handler();
             if (ticks_elapsed > 1)
                 current_tick += (ticks_elapsed - 1);
             call_tick_tasks();
             sim_exit_irq_handler();
+            if (!y1_power_is_mem_suspended() &&
+                (!y1_is_screen_sleeping() || !y1_display_is_early_suspended()))
+                last_active_ms = monotonic_ms();
             continue;
         }
         if (!y1_is_screen_sleeping() || y1_button_hold_active() || y1_bt_is_scanning())

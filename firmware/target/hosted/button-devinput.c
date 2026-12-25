@@ -130,7 +130,8 @@ static unsigned long y1_read_wake_irq_count(void)
     unsigned long total = 0;
     char line[160];
     while (fgets(line, sizeof(line), f)) {
-        if (strstr(line, "mtk-kpd") || strstr(line, "EINT")) {
+        if (strstr(line, "mtk-kpd") || strstr(line, "kpd") ||
+            strstr(line, "EINT") || strstr(line, "eint")) {
             char *colon = strchr(line, ':');
             if (colon)
                 total += strtoul(colon + 1, NULL, 10);
@@ -421,9 +422,11 @@ int button_read_device(BDATA)
                     switch(event.type) {
                     case EV_KEY: {
 #if defined(INNIOASIS_Y1)
-                        if (!is_accdet_dev[i] && event.value &&
-                            y1_display_is_early_suspended())
+                        if (!is_accdet_dev[i] && y1_display_is_early_suspended()) {
                             raw_wake_key = true;
+                            if (button_map(event.code) == BUTTON_SELECT)
+                                select_wake = true;
+                        }
                         {
                             static uint32_t y1_suppressed_btns = 0;
                             if (!is_accdet_dev[i]) {
@@ -570,6 +573,12 @@ int button_read_device(BDATA)
     }
 
     if (mem_resumed) {
+        /* Grab userspace wakelock and disable kernel autosleep IMMEDIATELY on
+         * resume before waiting for debounced EV_KEY or checking wake IRQs, so
+         * pm_autosleep cannot put the SoC right back into mem suspend mid-wake.
+         * Spurious PMIC/RTC wakes re-enable idle sleep below if !raw_wake_key. */
+        y1_power_set_idle_sleep(false);
+
         /* Clear stale buttons held from before mem suspend, but preserve any
          * newly_pressed wakeup button just read in this poll cycle. */
         button_bitmap &= newly_pressed;
