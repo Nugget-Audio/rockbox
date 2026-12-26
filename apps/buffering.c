@@ -866,6 +866,7 @@ static int load_image(int fd, const char *path,
     bmp->data = ringbuf_ptr(bufidx + sizeof(struct bitmap));
 
 #if (LCD_DEPTH > 1) || defined(HAVE_REMOTE_LCD) && (LCD_REMOTE_DEPTH > 1)
+    bmp->format = FORMAT_NATIVE;
     bmp->maskdata = NULL;
 #endif
     const int format = FORMAT_NATIVE | FORMAT_DITHER |

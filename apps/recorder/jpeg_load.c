@@ -2251,6 +2251,9 @@ int clip_jpeg_fd(int fd, int flags,
         resize = true;
     if (format & FORMAT_DITHER)
         dither = true;
+#if (LCD_DEPTH > 1) || defined(HAVE_REMOTE_LCD) && (LCD_REMOTE_DEPTH > 1)
+    bm->format = FORMAT_NATIVE;
+#endif
 #ifdef HAVE_LCD_COLOR
     bm->alpha_offset = 0; /* no alpha channel */
 #endif
