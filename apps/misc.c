@@ -814,6 +814,46 @@ void y1_bt_process_pending_audio_events(void)
     extern void y1_bt_apply_pending_volume(void);
     y1_bt_apply_pending_volume();
 
+    /* Unified InniLib output route switch (Headphone <-> External Speaker):
+     * keeps wired headphone volume and external speaker volume completely
+     * separate and respects InniLib's unplug safety inhibit. */
+    {
+        static bool spk_route_active = false;
+        enum y1_audio_route new_route;
+        int new_pct = 0;
+        if (y1_audio_poll_route_change(&new_route, &new_pct))
+        {
+            int min_v = sound_min(SOUND_VOLUME);
+            int max_v = sound_max(SOUND_VOLUME);
+            int span = (max_v > min_v) ? (max_v - min_v) : 80;
+            if (new_route == Y1_AUDIO_ROUTE_SPEAKER && !bt_audio_active)
+            {
+                if (!spk_route_active)
+                {
+                    wired_saved_volume = global_status.volume;
+                    spk_route_active = true;
+                }
+                int spk_vol = min_v + (new_pct * span + 50) / 100;
+                if (spk_vol < min_v) spk_vol = min_v;
+                if (spk_vol > max_v) spk_vol = max_v;
+                global_status.volume = spk_vol;
+                sound_set_volume(spk_vol);
+            }
+            else if (new_route == Y1_AUDIO_ROUTE_HEADPHONE && !bt_audio_active && spk_route_active)
+            {
+                spk_route_active = false;
+                int wvol = wired_saved_volume;
+                if (global_settings.output_profiles_enabled &&
+                    wvol > global_settings.wired_volume_limit)
+                    wvol = global_settings.wired_volume_limit;
+                if (wvol < min_v) wvol = min_v;
+                if (wvol > max_v) wvol = max_v;
+                global_status.volume = wvol;
+                sound_set_volume(wvol);
+            }
+        }
+    }
+
     int pending = y1_bt_audio_pending_event;
     if (!pending)
         return;

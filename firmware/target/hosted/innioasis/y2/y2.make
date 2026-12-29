@@ -5,16 +5,16 @@
 #   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
 #                     \/            \/     \/    \/            \/
 #
-# Innioasis Y2 (Reborn / Y2Linux) build rules
+# Innioasis Y2 (Nugget Y2 Kernel / InniLib) build rules
 
-LIBY1_DIR ?= $(patsubst %/include/liby1.h,%,$(firstword \
-	$(wildcard $(ROOTDIR)/vendor/liby1/include/liby1.h) \
-	$(wildcard $(ROOTDIR)/../../../!nugget/main/liby1/include/liby1.h) \
-	$(wildcard $(ROOTDIR)/../../!nugget/main/liby1/include/liby1.h) \
-	$(wildcard $(ROOTDIR)/hosted_linux_port/liby1/include/liby1.h)))
+INNILIB_DIR ?= $(patsubst %/include/innilib.h,%,$(firstword \
+	$(wildcard $(ROOTDIR)/vendor/innilib/include/innilib.h) \
+	$(wildcard $(ROOTDIR)/../../../!nugget/main/innilib/include/innilib.h) \
+	$(wildcard $(ROOTDIR)/../../!nugget/main/innilib/include/innilib.h)))
+LIBY1_DIR ?= $(INNILIB_DIR)
 
-TARGET_INC += -I$(LIBY1_DIR)/include
-INCLUDES += -I$(FIRMDIR)/include -I$(FIRMDIR)/export $(TARGET_INC) -I$(BUILDDIR) -I$(APPSDIR) -I$(LIBY1_DIR)/include
+TARGET_INC += -I$(INNILIB_DIR)/include -DINNI_DEVICE_Y2=1 -DINNI_DEVICE_NAME=\"y2\"
+INCLUDES += -I$(FIRMDIR)/include -I$(FIRMDIR)/export $(TARGET_INC) -I$(BUILDDIR) -I$(APPSDIR) -I$(INNILIB_DIR)/include
 
 SIMFLAGS += $(INCLUDES) $(DEFINES) -DHAVE_CONFIG_H $(GCCOPTS)
 

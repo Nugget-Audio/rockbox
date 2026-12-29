@@ -216,6 +216,7 @@ void y1_cpu_set_mode(int mode);
 int  y1_cpu_get_mode(void);
 void y1_cpu_set_dual_core(bool dual_core);
 bool y1_cpu_is_dual_core(void);
+void y1_cpu_set_workload_hint(bool ui_burst, bool bt_stream);
 int  y1_cpu_get_freq_mhz(void);
 void y1_cpu_set_screen_off_clamp(bool screen_off);
 void y1_cpu_boost_for_conversion(bool enable);
@@ -356,6 +357,26 @@ bool y1_audio_get_transparency(void);
 void y1_audio_set_transparency_volume(int level_pct);
 void y1_audio_on_jack_unplug(void);
 void y1_audio_on_jack_settled(void);
+
+/** Active audio output route (Headphone, Bluetooth, or External Speaker). */
+enum y1_audio_route {
+    Y1_AUDIO_ROUTE_HEADPHONE = 0,
+    Y1_AUDIO_ROUTE_BLUETOOTH = 1,
+    Y1_AUDIO_ROUTE_SPEAKER   = 2
+};
+
+bool y1_audio_speaker_is_supported(void);
+void y1_audio_set_speaker_support_enabled(bool enabled);
+bool y1_audio_set_speaker_active(bool active);
+bool y1_audio_is_speaker_active(void);
+void y1_audio_set_speaker_volume_pct(int pct);
+int  y1_audio_get_speaker_volume_pct(void);
+enum y1_audio_route y1_audio_get_active_route(void);
+int  y1_audio_get_route_volume_pct(enum y1_audio_route route);
+void y1_audio_set_route_volume_pct(enum y1_audio_route route, int pct);
+int  y1_audio_get_active_volume_pct(void);
+void y1_audio_set_active_volume_pct(int pct);
+bool y1_audio_poll_route_change(enum y1_audio_route *new_route_out, int *new_vol_pct_out);
 
 /** Direct MT6323 PMIC analog register & MT6572 AFE register access via /dev/eac. */
 int  y1_pmic_read_reg(uint32_t offset);

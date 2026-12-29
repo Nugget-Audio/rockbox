@@ -257,7 +257,7 @@ void backlight_hw_brightness(int brightness)
     if (brightness < MIN_BRIGHTNESS_SETTING)
         brightness = MIN_BRIGHTNESS_SETTING;
 
-    if (brightness > 0 && brightness == backlight_brightness)
+    if (brightness > 0 && !(is_keys_locked() && global_settings.backlight_on_button_hold >= 3))
         current_brightness = brightness;
 
 #if defined(BACKLIGHT_INNIOASIS)
@@ -274,10 +274,14 @@ void backlight_hw_brightness(int brightness)
 #endif
             lcd_update();
         }
-        int eff = (brightness > 0 && brightness < backlight_brightness)
-                  ? brightness
-                  : y1_get_effective_brightness();
-        int hw_val = (eff * 255) / 100;
+        int eff = (is_keys_locked() && global_settings.backlight_on_button_hold >= 3)
+                  ? y1_get_effective_brightness()
+                  : brightness;
+        int hw_val = (eff * 255 + 50) / 100;
+        if (eff > 0 && hw_val < 1)
+            hw_val = 1;
+        if (hw_val > 255)
+            hw_val = 255;
         write_bl_hw(hw_val);
     }
 #else

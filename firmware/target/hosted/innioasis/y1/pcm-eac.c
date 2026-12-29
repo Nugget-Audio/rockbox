@@ -347,10 +347,28 @@ void audiohw_set_volume(int vol_l, int vol_r)
             if (bt_r > 0) bt_r = 0;
             pcm_set_master_volume(bt_l, bt_r);
         }
-    } else {
+    } else if (y1_audio_get_active_route() == Y1_AUDIO_ROUTE_SPEAKER) {
+        /* Independent external speaker volume handled through InniLib HAL
+         * without disturbing wired headphone analog PGA gain. */
+        int min_v = sound_min(SOUND_VOLUME) * 10;
+        int max_v = sound_max(SOUND_VOLUME) * 10;
+        int span = (max_v > min_v) ? (max_v - min_v) : 800;
+        int spk_pct = (fm_vol_cb <= min_v) ? 0 : (((fm_vol_cb - min_v) * 100 + span / 2) / span);
+        if (spk_pct < 0) spk_pct = 0;
+        if (spk_pct > 100) spk_pct = 100;
         pcm_set_master_volume(sw_l, sw_r);
+        y1_audio_set_speaker_volume_pct(spk_pct);
+    } else {
+        int min_v = sound_min(SOUND_VOLUME) * 10;
+        int max_v = sound_max(SOUND_VOLUME) * 10;
+        int span = (max_v > min_v) ? (max_v - min_v) : 800;
+        int hp_pct = (fm_vol_cb <= min_v) ? 0 : (((fm_vol_cb - min_v) * 100 + span / 2) / span);
+        if (hp_pct < 0) hp_pct = 0;
+        if (hp_pct > 100) hp_pct = 100;
+        pcm_set_master_volume(sw_l, sw_r);
+        y1_audio_set_hp_analog_gain(idx_l, idx_r);
+        y1_audio_set_route_volume_pct(Y1_AUDIO_ROUTE_HEADPHONE, hp_pct);
     }
-    y1_audio_set_hp_analog_gain(idx_l, idx_r);
 
     /* Apply hardware FM volume (MT6572 AFE_GAIN2 fine dB + MT6627 FM_IOCTL_SETVOL) */
     y1_audio_set_fm_volume_cb(fm_vol_cb);
