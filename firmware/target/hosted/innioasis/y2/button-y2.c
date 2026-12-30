@@ -34,6 +34,7 @@ static int ev_fd_count = 0;
 static volatile int current_buttons = BUTTON_NONE;
 static volatile int pending_wheel_fwd = 0;
 static volatile int pending_wheel_back = 0;
+static volatile bool pending_wake_event = false;
 static volatile bool input_running = false;
 static pthread_t input_thread;
 
@@ -113,10 +114,14 @@ static void *y2_input_loop(void *arg)
 
                 int btn = map_keycode_to_button(ev.code);
                 if (btn != BUTTON_NONE) {
-                    if (ev.value)
+                    if (ev.value) {
                         current_buttons |= btn;
-                    else
+                        if (ev.code == KEY_POWER || ev.code == KEY_ENTER ||
+                            ev.code == KEY_OK || ev.code == KEY_SELECT)
+                            pending_wake_event = true;
+                    } else {
                         current_buttons &= ~btn;
+                    }
                 }
             }
         }
@@ -168,6 +173,10 @@ int button_read_device(int *data)
 {
     if (data)
         *data = 0;
+    if (pending_wake_event) {
+        pending_wake_event = false;
+        backlight_on();
+    }
     while (pending_wheel_fwd > 0) {
         pending_wheel_fwd--;
         backlight_on();

@@ -131,6 +131,7 @@ static unsigned long y1_read_wake_irq_count(void)
     char line[160];
     while (fgets(line, sizeof(line), f)) {
         if (strstr(line, "mtk-kpd") || strstr(line, "kpd") ||
+            strstr(line, "y1-pmic-keys") || strstr(line, "pmic-keys") ||
             strstr(line, "EINT") || strstr(line, "eint")) {
             char *colon = strchr(line, ':');
             if (colon)
@@ -422,10 +423,14 @@ int button_read_device(BDATA)
                     switch(event.type) {
                     case EV_KEY: {
 #if defined(INNIOASIS_Y1)
-                        if (!is_accdet_dev[i] && y1_display_is_early_suspended()) {
-                            raw_wake_key = true;
-                            if (button_map(event.code) == BUTTON_SELECT)
-                                select_wake = true;
+                        {
+                            extern bool y1_is_screen_sleeping(void);
+                            if (!is_accdet_dev[i] &&
+                                (y1_display_is_early_suspended() || y1_is_screen_sleeping())) {
+                                raw_wake_key = true;
+                                if (button_map(event.code) == BUTTON_SELECT)
+                                    select_wake = true;
+                            }
                         }
                         {
                             static uint32_t y1_suppressed_btns = 0;
@@ -679,17 +684,22 @@ int button_read_device(BDATA)
             extern bool y1_playback_active(void);
             extern bool y1_audio_suspend_if_idle(void);
             extern void lcd_awake(void);
-            if (!is_keys_locked() || (backlight_get_current_timeout() >= 0)) {
-                if (!global_settings.bl_selective_actions || is_keys_locked() ||
-                    select_wake || (newly_pressed & BUTTON_SELECT)) {
+            /* On Y1, screen-off disables APT32F touch/MENU scanning, so Center
+             * MUST always wake the screen even when HOLD is active with
+             * backlight-on-hold=off, otherwise the user cannot double-click
+             * MENU to unlock HOLD and the device is permanently stuck asleep. */
+            bool center_wake = select_wake || ((newly_pressed & BUTTON_SELECT) != 0);
+            if (!is_keys_locked() || (backlight_get_current_timeout() >= 0) || center_wake) {
+                if (!global_settings.bl_selective_actions || is_keys_locked() || center_wake) {
                     /* Only release mem-suspend wakelock and post backlight_on() here;
                      * never call lcd_awake()/lcd_enable(true) directly from tick_worker
                      * IRQ context (holding sim_irq_mtx), which can deadlock with
                      * backlight_thread / send_event(LCD_EVENT_ACTIVATION). */
-                    y1_logf("[button-devinput] wake: select=%d raw=%d newly=0x%x early=%d sleep=%d\n",
+                    y1_logf("[button-devinput] wake: select=%d raw=%d newly=0x%x early=%d sleep=%d hold=%d\n",
                             select_wake ? 1 : 0, raw_wake_key ? 1 : 0, newly_pressed,
                             y1_display_is_early_suspended() ? 1 : 0,
-                            y1_is_screen_sleeping() ? 1 : 0);
+                            y1_is_screen_sleeping() ? 1 : 0,
+                            is_keys_locked() ? 1 : 0);
                     y1_power_set_idle_sleep(false);
                     backlight_on_ignore(false, 0);
                     backlight_on();
@@ -697,10 +707,10 @@ int button_read_device(BDATA)
                     buttonlight_on_ignore(false, 0);
 #endif
                     buttonlight_on();
-                    if (!is_keys_locked() && global_settings.bl_filter_first_keypress) {
-                        int filter_mask = global_settings.bl_selective_actions
-                                          ? (newly_pressed & BUTTON_SELECT)
-                                          : newly_pressed;
+                    if (is_keys_locked() || global_settings.bl_filter_first_keypress) {
+                        int filter_mask = (is_keys_locked() || !global_settings.bl_selective_actions)
+                                          ? newly_pressed
+                                          : (newly_pressed & BUTTON_SELECT);
                         if (filter_mask) {
                             button_bitmap &= ~filter_mask;
                             pending_release &= ~filter_mask;
@@ -714,7 +724,7 @@ int button_read_device(BDATA)
                     y1_power_set_idle_sleep(true);
                 }
             } else if (mem_resumed && !y1_playback_active() && y1_audio_suspend_if_idle()) {
-                /* Locked in HOLD with backlight-on-hold=off: go right back to sleep
+                /* Locked in HOLD with backlight-on-hold=off and non-Center wake: go right back to sleep
                  * without grabbing rockbox_active wakelock. */
                 y1_power_set_idle_sleep(true);
             }
