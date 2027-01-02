@@ -21,7 +21,7 @@ else
     ROCKS += $(PICTUREFLOW_OBJDIR)/pictureflow.rock
 endif
 
-PICTUREFLOWFLAGS = $(filter-out -O%,$(PLUGINFLAGS)) -O2
+PICTUREFLOWFLAGS = $(filter-out -O%,$(PLUGINFLAGS)) -O3
 
 $(PICTUREFLOW_OBJDIR)/pictureflow.rock: $(PICTUREFLOW_OBJ)
 

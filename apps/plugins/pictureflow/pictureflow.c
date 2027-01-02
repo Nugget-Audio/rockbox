@@ -346,7 +346,7 @@ static inline pix_t theme_brightness(int level)
 #define CACHE_VERSION 6
 #define CONFIG_VERSION 3
 #define CONFIG_FILE ROCKBOX_DIR "/pictureflow.cfg"
-#define INDEX_HDR "PFID"
+#define INDEX_HDR "PFI2"
 
 /** structs we use */
 struct pf_config_t
@@ -446,6 +446,7 @@ struct album_data {
     int year;        /* album year */
     long artist_seek; /* artist taglist position */
     long seek;        /* album taglist position */
+    uint8_t use_albumartist; /* 1 = artist_seek is in tag_albumartist, 0 = tag_virt_canonicalartist */
 };
 
 struct artist_data {
@@ -597,6 +598,10 @@ static struct configdata config[] =
 static pix_t *buffer; /* for now it always points to the lcd framebuffer */
 #ifdef HAVE_LCD_COLOR
 static pix_t pf_fade_bg;
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+static uint32_t pf_fade_bg_rb32;
+#endif
+static int pf_aa_artist_ct;
 #endif
 static uint8_t reflect_table[MAX_REFLECT_HEIGHT];
 static struct slide_data center_slide;
@@ -1136,10 +1141,15 @@ static void init_reflect_table(void)
 }
 
 
+static inline enum tag_type album_artist_tag(const struct album_data *ad)
+{
+    return ad->use_albumartist ? tag_albumartist : tag_virt_canonicalartist;
+}
+
 static int compare_albums (const void *a_v, const void *b_v)
 {
-    uint32_t artist_a = ((struct album_data *)a_v)->artist_idx;
-    uint32_t artist_b = ((struct album_data *)b_v)->artist_idx;
+    int artist_a = ((struct album_data *)a_v)->artist_idx;
+    int artist_b = ((struct album_data *)b_v)->artist_idx;
 
     uint32_t album_a = ((struct album_data *)a_v)->name_idx;
     uint32_t album_b = ((struct album_data *)b_v)->name_idx;
@@ -1147,14 +1157,26 @@ static int compare_albums (const void *a_v, const void *b_v)
     int year_a = ((struct album_data *)a_v)->year;
     int year_b = ((struct album_data *)b_v)->year;
 
+    int artist_cmp = 0;
+    if (artist_a != artist_b)
+    {
+        if (artist_a < 0)
+            artist_cmp = -1;
+        else if (artist_b < 0)
+            artist_cmp = 1;
+        else
+            artist_cmp = rb->strcasecmp(pf_idx.artist_names + artist_a,
+                                        pf_idx.artist_names + artist_b);
+    }
+
     switch (pf_cfg.sort_albums_by)
     {
         case SORT_BY_ARTIST_AND_NAME:
-            if (artist_a - artist_b == 0)
+            if (artist_cmp == 0)
                 return (int)(album_a - album_b);
             break;
         case SORT_BY_ARTIST_AND_YEAR:
-            if (artist_a - artist_b == 0)
+            if (artist_cmp == 0)
             {
                 if (pf_cfg.year_sort_order == ASCENDING)
                     return year_a - year_b;
@@ -1177,7 +1199,7 @@ static int compare_albums (const void *a_v, const void *b_v)
             break;
     }
 
-    return (int)(artist_a - artist_b);
+    return artist_cmp;
 }
 
 static int compare_album_artists (const void *a_v, const void *b_v)
@@ -1195,6 +1217,7 @@ static void write_album_index(int idx, int name_idx,
     pf_idx.album_index[idx].artist_idx = artist_idx;
     pf_idx.album_index[idx].artist_seek = artist_seek;
     pf_idx.album_index[idx].year = 0;
+    pf_idx.album_index[idx].use_albumartist = 0;
 }
 
 static inline void write_album_entry(struct tagcache_search *tcs,
@@ -1227,7 +1250,7 @@ static int get_tcs_search_res(int type, struct tagcache_search *tcs,
     char tcs_buf[TAGCACHE_BUFSZ];
     const long tcs_bufsz = sizeof(tcs_buf);
     int ret = SUCCESS;
-    unsigned int l, name_idx = 0;
+    unsigned int l, name_idx = (type == ePFS_ARTIST) ? pf_idx.artist_len : pf_idx.album_len;
     void (*writefn)(struct tagcache_search *, int, unsigned int);
     int data_size;
     if (type == ePFS_ARTIST)
@@ -1330,7 +1353,7 @@ static int create_album_untagged(struct tagcache_search *tcs,
             draw_splashscreen(*buf, *bufsz);
             draw_progressbar(0, pf_idx.album_ct, STR_STEP_INDEXING_UNTAGGED);
 
-            last = 0;
+            last = pf_aa_artist_ct;
             final = pf_idx.artist_ct;
             retry = 0;
 
@@ -1358,9 +1381,9 @@ static int create_album_untagged(struct tagcache_search *tcs,
                 }
                 if (retry > 0 && retry < 2)
                 {
-                    /* no match start back at beginning */
+                    /* no match start back at beginning of canonicalartist slice */
                     final = last;
-                    last = 0;
+                    last = pf_aa_artist_ct;
                     goto retry_artist_lookup;
                 }
             }
@@ -1381,14 +1404,26 @@ static int build_artist_index(struct tagcache_search *tcs,
     pf_idx.artist_index = ((struct artist_data *)(*bufsz + (char *) *buf)) - 1;
     pf_idx.artist_ct = 0;
     pf_idx.artist_len = 0;
+    pf_aa_artist_ct = 0;
     /* artist names starts at beginning of buf */
     pf_idx.artist_names = *buf;
 
-    rb->tagcache_search(tcs, tag_virt_canonicalartist);
-    res = get_tcs_search_res(ePFS_ARTIST, tcs, &(*buf), bufsz);
-    rb->tagcache_search_finish(tcs);
-    if (res < SUCCESS)
-        return res;
+    /* Index album artists first [0 .. pf_aa_artist_ct), then canonical artists
+     * [pf_aa_artist_ct .. pf_idx.artist_ct) as fallback when albumartist is untagged. */
+    if (rb->tagcache_search(tcs, tag_albumartist))
+    {
+        res = get_tcs_search_res(ePFS_ARTIST, tcs, &(*buf), bufsz);
+        if (res < SUCCESS)
+            return res;
+    }
+    pf_aa_artist_ct = pf_idx.artist_ct;
+
+    if (rb->tagcache_search(tcs, tag_virt_canonicalartist))
+    {
+        res = get_tcs_search_res(ePFS_ARTIST, tcs, &(*buf), bufsz);
+        if (res < SUCCESS)
+            return res;
+    }
 
     /* finalize the artist index */
     ALIGN_BUFFER(*buf, *bufsz, alignof(struct artist_data));
@@ -1432,7 +1467,8 @@ static int assign_album_year(void)
                                        pf_idx.album_index[album_idx].seek);
 
             if (pf_idx.album_index[album_idx].artist_idx >= 0)
-                rb->tagcache_search_add_filter(&tcs, tag_virt_canonicalartist,
+                rb->tagcache_search_add_filter(&tcs,
+                    album_artist_tag(&pf_idx.album_index[album_idx]),
                     pf_idx.album_index[album_idx].artist_seek);
 
             while (rb->tagcache_get_next(&tcs, tcs_buf, tcs_bufsz)) {
@@ -1517,10 +1553,37 @@ static int create_album_index(void)
 
         if (pf_idx.album_index[j].artist_seek >= 0) { continue; }
 
+        /* Prefer tag_albumartist when present so featured artists in tag_artist
+         * do not split or mislabel the album. */
+        if (pf_aa_artist_ct > 0 && rb->tagcache_search(&tcs, tag_albumartist))
+        {
+            rb->tagcache_search_add_filter(&tcs, tag_album, pf_idx.album_index[j].seek);
+            while (rb->tagcache_get_next(&tcs, tcs_buf, tcs_bufsz))
+            {
+                if (tcs.result[0] == '\0' || rb->strcmp(UNTAGGED, tcs.result) == 0)
+                    continue;
+                for (i = 0; i < pf_aa_artist_ct; i++)
+                {
+                    if (tcs.result_seek == pf_idx.artist_index[i].seek)
+                    {
+                        pf_idx.album_index[j].artist_idx = pf_idx.artist_index[i].name_idx;
+                        pf_idx.album_index[j].artist_seek = tcs.result_seek;
+                        pf_idx.album_index[j].use_albumartist = 1;
+                        break;
+                    }
+                }
+                if (pf_idx.album_index[j].artist_seek >= 0)
+                    break;
+            }
+            rb->tagcache_search_finish(&tcs);
+        }
+
+        if (pf_idx.album_index[j].artist_seek >= 0) { continue; }
+
         rb->tagcache_search(&tcs, tag_virt_canonicalartist);
         rb->tagcache_search_add_filter(&tcs, tag_album, pf_idx.album_index[j].seek);
 
-        last = 0;
+        last = pf_aa_artist_ct;
         final = pf_idx.artist_ct;
         retry = 0;
         if (rb->tagcache_get_next(&tcs, tcs_buf, tcs_bufsz))
@@ -1535,6 +1598,7 @@ retry_artist_lookup:
                     int idx = pf_idx.artist_index[i].name_idx;
                     pf_idx.album_index[j].artist_idx = idx;
                     pf_idx.album_index[j].artist_seek = tcs.result_seek;
+                    pf_idx.album_index[j].use_albumartist = 0;
                     last = i; /* last match, start here next loop */
                     final = pf_idx.artist_ct;
                     retry = 0;
@@ -1543,9 +1607,9 @@ retry_artist_lookup:
             }
             if (retry > 0 && retry < 2)
             {
-                /* no match start back at beginning */
+                /* no match start back at beginning of canonicalartist slice */
                 final = last;
-                last = 0;
+                last = pf_aa_artist_ct;
                 goto retry_artist_lookup;
             }
         }
@@ -2061,7 +2125,8 @@ static void create_track_index(const int slide_index)
                                    pf_idx.album_index[slide_index].seek);
 
     if (pf_idx.album_index[slide_index].artist_idx >= 0)
-        rb->tagcache_search_add_filter(&tcs, tag_virt_canonicalartist,
+        rb->tagcache_search_add_filter(&tcs,
+            album_artist_tag(&pf_idx.album_index[slide_index]),
             pf_idx.album_index[slide_index].artist_seek);
 
     int string_index = 0;
@@ -2170,7 +2235,8 @@ static bool get_albumart_for_index_from_db(const int slide_index, char *buf,
     rb->tagcache_search_add_filter(&tcs, tag_album,
                                    pf_idx.album_index[slide_index].seek);
 
-    rb->tagcache_search_add_filter(&tcs, tag_virt_canonicalartist,
+    rb->tagcache_search_add_filter(&tcs,
+                                   album_artist_tag(&pf_idx.album_index[slide_index]),
                                    pf_idx.album_index[slide_index].artist_seek);
 
     ret = rb->tagcache_get_next(&tcs, tcs_buf, tcs_bufsz) &&
@@ -3076,15 +3142,29 @@ static void recalc_offsets(void)
    Fade the given color by spreading the fb_data
    to an uint, multiply and compress the result back to a fb_data.
  */
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+static inline pix_t fade_color_rgb565_fast(pix_t c, unsigned a5, uint32_t bg_weighted)
+{
+    uint32_t c32 = ((uint32_t)c | ((uint32_t)c << 16)) & 0x07E0F81FU;
+    uint32_t res = ((c32 * a5 + bg_weighted) >> 5) & 0x07E0F81FU;
+    return (pix_t)(res | (res >> 16));
+}
+#endif
+
 static inline pix_t fade_color(pix_t c, unsigned a)
 {
 #ifdef HAVE_LCD_COLOR
+#if (LCD_PIXELFORMAT == RGB565)
+    unsigned a5 = (MIN(a, 256U) + 4U) >> 3;
+    return fade_color_rgb565_fast(c, a5, pf_fade_bg_rb32 * (32U - a5));
+#else
     a = MIN(a, 256);
     int inv_a = 256 - a;
     return LCD_RGBPACK(
         (FB_UNPACK_RED(c) * a + FB_UNPACK_RED(pf_fade_bg) * inv_a) >> 8,
         (FB_UNPACK_GREEN(c) * a + FB_UNPACK_GREEN(pf_fade_bg) * inv_a) >> 8,
         (FB_UNPACK_BLUE(c) * a + FB_UNPACK_BLUE(pf_fade_bg) * inv_a) >> 8);
+#endif
 #else
 #if (LCD_PIXELFORMAT == RGB565SWAPPED)
     unsigned int result;
@@ -3142,7 +3222,8 @@ static inline pix_t fade_color(pix_t c, unsigned a)
  * optimized by saving the numerator and denominator of the fraction, which can
  * then be incremented by (z + zo) and sin(r) respectively.
  */
-static void render_slide(struct slide_data *slide, const int alpha)
+static void render_slide(struct slide_data *slide, const int alpha,
+                         int16_t *cov_top, int16_t *cov_bot)
 {
     struct dim *bmp = surface(slide->slide_index);
     if (!bmp) {
@@ -3156,7 +3237,36 @@ static void render_slide(struct slide_data *slide, const int alpha)
     const int sh = bmp->height;
     const PFreal slide_left = -sw * PFREAL_HALF + PFREAL_HALF;
     const int w = PF_LCD_WIDTH;
+    const int y_mid = PF_Y_MID;
+    const int top_span = MAX(0, (y_mid - 1) - pf_sb_top);
+    const int bot_span = MAX(0, PF_LCD_HEIGHT - y_mid);
+    const int p_top_start = (sh - 1 - DISPLAY_OFFS) * PFREAL_ONE;
+    const int p_bot_start = (sh - DISPLAY_OFFS) * PFREAL_ONE;
+    const int ref_max_p = MIN(sh + REFLECT_HEIGHT, sh * 2) * PFREAL_ONE;
 
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+    uint8_t reftab5[MAX_REFLECT_HEIGHT];
+    uint32_t refbg[MAX_REFLECT_HEIGHT];
+    const unsigned a5 = (MIN((unsigned)alpha, 256U) + 4U) >> 3;
+    const uint32_t bg_w = pf_fade_bg_rb32 * (32U - a5);
+    {
+        int i;
+        if (alpha == 256) {
+            for (i = 0; i < REFLECT_HEIGHT; i++) {
+                unsigned ra5 = ((unsigned)reflect_table[i] + 4U) >> 3;
+                reftab5[i] = (uint8_t)ra5;
+                refbg[i] = pf_fade_bg_rb32 * (32U - ra5);
+            }
+        } else {
+            for (i = 0; i < REFLECT_HEIGHT; i++) {
+                unsigned la = (MULUQ(reflect_table[i], alpha) + 129) >> 8;
+                unsigned ra5 = (la + 4U) >> 3;
+                reftab5[i] = (uint8_t)ra5;
+                refbg[i] = pf_fade_bg_rb32 * (32U - ra5);
+            }
+        }
+    }
+#else
     uint8_t reftab[MAX_REFLECT_HEIGHT]; /* on stack, which is in IRAM on several targets */
 
     if (alpha == 256) { /* opaque -> copy table */
@@ -3168,6 +3278,7 @@ static void render_slide(struct slide_data *slide, const int alpha)
             reftab[i] = (MULUQ(lalpha, alpha) + 129) >> 8;
         }
     }
+#endif
 
     PFreal cosr = fcos(slide->angle);
     PFreal sinr = fsin(slide->angle);
@@ -3192,16 +3303,38 @@ static void render_slide(struct slide_data *slide, const int alpha)
 
     xsnumi = -CAM_DIST_R - zo;
     xsdeni = sinr;
+    const bool has_perspective = (zo != 0 || slide->angle != 0);
     int x;
     int dy = PFREAL_ONE;
     for (x = xi; x < w; x++) {
-        int column = (xs - slide_left) / PFREAL_ONE;
+        int column = (xs - slide_left) >> PFREAL_SHIFT;
         if (column >= sw)
             break;
-        if (zo || slide->angle)
+        if (column < 0)
+            column = 0;
+        if (has_perspective) {
             dy = (CAM_DIST_R + zo + fmul(xs, sinr)) / CAM_DIST;
+            if (dy <= 0)
+                dy = 1;
+        }
 
-        const pix_t *ptr = &src[column * bmp->height];
+        int plim_top = MAX(0, p_top_start - top_span * dy);
+        int plim_bot = MIN(sh * PFREAL_ONE, p_bot_start + bot_span * dy);
+        int plim2 = MIN(ref_max_p, p_bot_start + bot_span * dy);
+
+        int n_top = (p_top_start >= plim_top) ? ((p_top_start - plim_top) / dy + 1) : 0;
+        int n_bot = (p_bot_start < plim2) ? ((plim2 - p_bot_start + dy - 1) / dy) : 0;
+        int y_top = y_mid - n_top;
+        int y_bot = y_mid + n_bot - 1;
+
+        int ct = cov_top[x];
+        int cb = cov_bot[x];
+
+        /* Front-to-back occlusion cull: skip column completely if covered by closer slide */
+        if (y_top >= ct && y_bot <= cb)
+            goto next_col;
+
+        const pix_t *ptr = &src[column * sh];
 
 #if LCD_STRIDEFORMAT == VERTICAL_STRIDE
 #define PIXELSTEP_Y   1
@@ -3211,64 +3344,84 @@ static void render_slide(struct slide_data *slide, const int alpha)
 #define LCDADDR(x, y) (&buffer[(y)*LCD_WIDTH + (x)])
 #endif
 
-        int p = (bmp->height-1-DISPLAY_OFFS) * PFREAL_ONE;
-        int y_mid = PF_Y_MID;
-        int top_span = MAX(0, (y_mid - 1) - pf_sb_top);
-        int plim = MAX(0, p - top_span * dy);
-        pix_t *pixel = LCDADDR(x, y_mid - 1);
-
-        if (alpha == 256) {
-            while (p >= plim) {
-                *pixel = ptr[((unsigned)p) >> PFREAL_SHIFT];
-                p -= dy;
-                pixel -= PIXELSTEP_Y;
+        /* Top half (growing upward from y_mid - 1 toward y_top) */
+        if (y_top < ct) {
+            int p = p_top_start;
+            pix_t *pixel = LCDADDR(x, y_mid - 1);
+            if (cb >= ct && ct <= y_mid - 1) {
+                int skip = (y_mid - 1) - (ct - 1);
+                p -= skip * dy;
+                pixel -= skip * PIXELSTEP_Y;
             }
-        } else {
-            while (p >= plim) {
-                *pixel = fade_color(ptr[((unsigned)p) >> PFREAL_SHIFT], alpha);
-                p -= dy;
-                pixel -= PIXELSTEP_Y;
+            if (alpha == 256) {
+                while (p >= plim_top) {
+                    *pixel = ptr[((unsigned)p) >> PFREAL_SHIFT];
+                    p -= dy;
+                    pixel -= PIXELSTEP_Y;
+                }
+            } else {
+                while (p >= plim_top) {
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+                    *pixel = fade_color_rgb565_fast(ptr[((unsigned)p) >> PFREAL_SHIFT], a5, bg_w);
+#else
+                    *pixel = fade_color(ptr[((unsigned)p) >> PFREAL_SHIFT], alpha);
+#endif
+                    p -= dy;
+                    pixel -= PIXELSTEP_Y;
+                }
             }
+            cov_top[x] = (int16_t)y_top;
         }
-        p = (bmp->height-DISPLAY_OFFS) * PFREAL_ONE;
-        int bot_span = MAX(0, PF_LCD_HEIGHT - y_mid);
-        plim = MIN(sh * PFREAL_ONE, p + bot_span * dy);
-        int plim2 = MIN(MIN(sh + REFLECT_HEIGHT, sh * 2) * PFREAL_ONE,
-                        p + bot_span * dy);
-        pixel = LCDADDR(x, y_mid);
 
-        if (alpha == 256) {
-            while (p < plim) {
-                *pixel = ptr[((unsigned)p) >> PFREAL_SHIFT];
+        /* Bottom half + reflection (growing downward from y_mid toward y_bot) */
+        if (y_bot > cb) {
+            int p = p_bot_start;
+            pix_t *pixel = LCDADDR(x, y_mid);
+            if (cb >= ct && cb >= y_mid) {
+                int skip = (cb + 1) - y_mid;
+                p += skip * dy;
+                pixel += skip * PIXELSTEP_Y;
+            }
+            if (alpha == 256) {
+                while (p < plim_bot) {
+                    *pixel = ptr[((unsigned)p) >> PFREAL_SHIFT];
+                    p += dy;
+                    pixel += PIXELSTEP_Y;
+                }
+            } else {
+                while (p < plim_bot) {
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+                    *pixel = fade_color_rgb565_fast(ptr[((unsigned)p) >> PFREAL_SHIFT], a5, bg_w);
+#else
+                    *pixel = fade_color(ptr[((unsigned)p) >> PFREAL_SHIFT], alpha);
+#endif
+                    p += dy;
+                    pixel += PIXELSTEP_Y;
+                }
+            }
+            while (p < plim2) {
+                int ty = (((unsigned)p) >> PFREAL_SHIFT) - sh;
+#if defined(HAVE_LCD_COLOR) && (LCD_PIXELFORMAT == RGB565)
+                *pixel = fade_color_rgb565_fast(ptr[sh - 1 - ty], reftab5[ty], refbg[ty]);
+#else
+                int lalpha = reftab[ty];
+                *pixel = fade_color(ptr[sh - 1 - ty], lalpha);
+#endif
                 p += dy;
                 pixel += PIXELSTEP_Y;
             }
-        } else {
-            while (p < plim) {
-                *pixel = fade_color(ptr[((unsigned)p) >> PFREAL_SHIFT], alpha);
-                p += dy;
-                pixel += PIXELSTEP_Y;
-            }
-        }
-        while (p < plim2) {
-            int ty = (((unsigned)p) >> PFREAL_SHIFT) - sh;
-            int lalpha = reftab[ty];
-            *pixel = fade_color(ptr[sh - 1 - ty], lalpha);
-            p += dy;
-            pixel += PIXELSTEP_Y;
+            cov_bot[x] = (int16_t)y_bot;
         }
 
-        if (zo || slide->angle)
+next_col:
+        if (has_perspective)
         {
             xsnum += xsnumi;
             xsden += xsdeni;
             xs = fdiv(xsnum, xsden);
         } else
             xs += PFREAL_ONE;
-
     }
-    /* let the music play... */
-    rb->yield();
     return;
 }
 
@@ -3463,34 +3616,51 @@ static void show_next_slide(void)
 */
 static void render_all_slides(void)
 {
+    int16_t cov_top[LCD_WIDTH];
+    int16_t cov_bot[LCD_WIDTH];
+    int w = PF_LCD_WIDTH;
+    int h = PF_LCD_HEIGHT;
+    int x;
+
+    for (x = 0; x < w; x++) {
+        cov_top[x] = (int16_t)h;
+        cov_bot[x] = -1;
+    }
+
 #ifdef HAVE_LCD_COLOR
+    int bg = PF_THEME_BG;
     pf_fade_bg = LCD_RGBPACK(
-        RGB_UNPACK_RED(PF_THEME_BG),
-        RGB_UNPACK_GREEN(PF_THEME_BG),
-        RGB_UNPACK_BLUE(PF_THEME_BG));
+        RGB_UNPACK_RED(bg),
+        RGB_UNPACK_GREEN(bg),
+        RGB_UNPACK_BLUE(bg));
+#if (LCD_PIXELFORMAT == RGB565)
+    pf_fade_bg_rb32 = ((uint32_t)pf_fade_bg | ((uint32_t)pf_fade_bg << 16)) & 0x07E0F81FU;
 #endif
-    mylcd_set_background(PF_THEME_BG);
-    /* TODO: Optimizes this by e.g. invalidating rects */
+    mylcd_set_background(bg);
     if (pf_sb_top > 0)
     {
-        mylcd_set_foreground(PF_THEME_BG);
-        mylcd_fillrect(0, pf_sb_top, PF_LCD_WIDTH, PF_LCD_HEIGHT - pf_sb_top);
+        mylcd_set_foreground(bg);
+        mylcd_fillrect(0, pf_sb_top, w, h - pf_sb_top);
     }
     else
     {
         mylcd_clear_display();
     }
+#else
+    mylcd_set_background(PF_THEME_BG);
+    if (pf_sb_top > 0)
+    {
+        mylcd_set_foreground(PF_THEME_BG);
+        mylcd_fillrect(0, pf_sb_top, w, h - pf_sb_top);
+    }
+    else
+    {
+        mylcd_clear_display();
+    }
+#endif
 
     int nleft = pf_cfg.num_slides;
     int nright = pf_cfg.num_slides;
-#ifdef INNIOASIS_Y1
-    /* At 299 MHz, cap side slides to 3 during active scroll/transition animations
-     * to cut perspective-warp CPU cost nearly in half while keeping full depth at rest. */
-    if (step != 0) {
-        if (nleft > 3) nleft = 3;
-        if (nright > 3) nright = 3;
-    }
-#endif
 
     int alpha;
     int index;
@@ -3499,56 +3669,57 @@ static void render_all_slides(void)
         center_alpha = (step > 0) ? 256 - fade / 2 : 128 + fade / 2;
 
     if (step == 0) {
-        /* no animation, boring plain rendering */
-        for (index = nleft - 2; index >= 0; index--) {
-            alpha = (index < nleft - 2) ? 256 : 128;
-            alpha -= extra_fade;
-            if (alpha > 0 )
-                render_slide(&left_slides[index], alpha);
-        }
-        for (index = nright - 2; index >= 0; index--) {
+        /* Front-to-back rendering: closer slides populate cov_top/cov_bot first
+         * so occluded columns of back slides are skipped completely. */
+        render_slide(&center_slide, center_alpha, cov_top, cov_bot);
+        for (index = 0; index <= nright - 2; index++) {
             alpha = (index < nright - 2) ? 256 : 128;
             alpha -= extra_fade;
-            if (alpha > 0 )
-                render_slide(&right_slides[index], alpha);
+            if (alpha > 0)
+                render_slide(&right_slides[index], alpha, cov_top, cov_bot);
         }
-        render_slide(&center_slide, center_alpha);
+        for (index = 0; index <= nleft - 2; index++) {
+            alpha = (index < nleft - 2) ? 256 : 128;
+            alpha -= extra_fade;
+            if (alpha > 0)
+                render_slide(&left_slides[index], alpha, cov_top, cov_bot);
+        }
     } else {
-        /* the first and last slide must fade in/fade out.
-         * Draw back-to-front by depth (cy): if the incoming slide (right_slides[0]
-         * for step>0, left_slides[0] for step<0) is closer to the camera than the
-         * outgoing center_slide, draw center_slide before that incoming slide so the
-         * previous slide does not clip through the new current slide. */
+        /* Front-to-back rendering during scroll/transition animations.
+         * Exact reverse of back-to-front painter's order so pixel output is
+         * identical while eliminating overdraw on overlapped side slides. */
         bool right0_on_top = (step > 0 && nright > 0 && right_slides[0].cy < center_slide.cy);
         bool left0_on_top  = (step < 0 && nleft > 0 && left_slides[0].cy < center_slide.cy);
-        int left0_alpha = 0;
-        int right0_alpha = 0;
+        int l_base = ((step > 0) ? 0 : ((nleft == 1) ? 256 : 128)) - fade / 2;
+        int r_base = ((step > 0) ? ((nright == 1) ? 128 : 0) : -128) + fade / 2;
 
-        /* if step<0 and nleft==1, left_slides[0] is fading in  */
-        alpha = ((step > 0) ? 0 : ((nleft == 1) ? 256 : 128)) - fade / 2;
-        for (index = nleft - 1; index >= 0; index--) {
-            if (index == 0 && left0_on_top)
-                left0_alpha = alpha;
-            else if (alpha > 0)
-                render_slide(&left_slides[index], alpha);
-            alpha += 128;
+        if (right0_on_top) {
+            alpha = r_base + (nright - 1) * 128;
             if (alpha > 256) alpha = 256;
+            if (alpha > 0)
+                render_slide(&right_slides[0], alpha, cov_top, cov_bot);
         }
-        /* if step>0 and nright==1, right_slides[0] is fading in  */
-        alpha = ((step > 0) ? ((nright == 1) ? 128 : 0) : -128) + fade / 2;
-        for (index = nright - 1; index >= 0; index--) {
-            if (index == 0 && right0_on_top)
-                right0_alpha = alpha;
-            else if (alpha > 0)
-                render_slide(&right_slides[index], alpha);
-            alpha += 128;
+        if (left0_on_top) {
+            alpha = l_base + (nleft - 1) * 128;
             if (alpha > 256) alpha = 256;
+            if (alpha > 0)
+                render_slide(&left_slides[0], alpha, cov_top, cov_bot);
         }
-        render_slide(&center_slide, center_alpha);
-        if (left0_on_top && left0_alpha > 0)
-            render_slide(&left_slides[0], left0_alpha);
-        if (right0_on_top && right0_alpha > 0)
-            render_slide(&right_slides[0], right0_alpha);
+
+        render_slide(&center_slide, center_alpha, cov_top, cov_bot);
+
+        for (index = (right0_on_top ? 1 : 0); index < nright; index++) {
+            alpha = r_base + (nright - 1 - index) * 128;
+            if (alpha > 256) alpha = 256;
+            if (alpha > 0)
+                render_slide(&right_slides[index], alpha, cov_top, cov_bot);
+        }
+        for (index = (left0_on_top ? 1 : 0); index < nleft; index++) {
+            alpha = l_base + (nleft - 1 - index) * 128;
+            if (alpha > 256) alpha = 256;
+            if (alpha > 0)
+                render_slide(&left_slides[index], alpha, cov_top, cov_bot);
+        }
     }
 }
 
@@ -5338,14 +5509,29 @@ static void pf_blend_fb_to_bg(int inv, bool full_screen)
         return;
     if (inv > 256)
         inv = 256;
-    pix_t bg = PF_THEME_BG;
-    int bg_r = RGB_UNPACK_RED(bg);
-    int bg_g = RGB_UNPACK_GREEN(bg);
-    int bg_b = RGB_UNPACK_BLUE(bg);
     int y0 = full_screen ? 0 : pf_sb_top;
     int w = PF_LCD_WIDTH;
     int h = PF_LCD_HEIGHT;
     int stride = pf_fb_stride;
+#if (LCD_PIXELFORMAT == RGB565)
+    pix_t bg = PF_THEME_BG;
+    unsigned keep5 = (unsigned)(256 - inv + 4) >> 3;
+    uint32_t bg32 = ((uint32_t)bg | ((uint32_t)bg << 16)) & 0x07E0F81FU;
+    uint32_t bg_w = bg32 * (32U - keep5);
+
+    for (int y = y0; y < h; y++)
+    {
+        pix_t *row = &lcd_fb[y * stride];
+        for (int x = 0; x < w; x++)
+        {
+            row[x] = fade_color_rgb565_fast(row[x], keep5, bg_w);
+        }
+    }
+#else
+    pix_t bg = PF_THEME_BG;
+    int bg_r = RGB_UNPACK_RED(bg);
+    int bg_g = RGB_UNPACK_GREEN(bg);
+    int bg_b = RGB_UNPACK_BLUE(bg);
     int keep = 256 - inv;
 
     for (int y = y0; y < h; y++)
@@ -5360,6 +5546,7 @@ static void pf_blend_fb_to_bg(int inv, bool full_screen)
             row[x] = LCD_RGBPACK(r, g, b);
         }
     }
+#endif
 #else
     (void)inv;
     (void)full_screen;
@@ -5551,11 +5738,6 @@ static int pictureflow_main(void)
                 update_scroll_animation();
                 render_all_slides();
                 instant_update = true;
-#ifdef INNIOASIS_Y1
-                /* Pace animation at ~30 FPS so 299 MHz single-core stays responsive
-                 * and never starves audio/Bluetooth threads. */
-                rb->sleep(HZ / 30);
-#endif
                 break;
             case pf_cover_in:
                 update_cover_in_animation();
@@ -5563,18 +5745,12 @@ static int pictureflow_main(void)
                     continue;
                 render_all_slides();
                 instant_update = true;
-#ifdef INNIOASIS_Y1
-                rb->sleep(HZ / 30);
-#endif
                 break;
             case pf_cover_out:
                 show_tracks_while_browsing = false;
                 update_cover_out_animation();
                 render_all_slides();
                 instant_update = true;
-#ifdef INNIOASIS_Y1
-                rb->sleep(HZ / 30);
-#endif
                 break;
             case pf_show_tracks:
                 if (show_tracks_while_browsing)
@@ -5663,7 +5839,23 @@ static int pictureflow_main(void)
             else
                 mylcd_update();
         }
-        rb->yield();
+#ifdef INNIOASIS_Y1
+        if (instant_update)
+        {
+            /* Budget-based pacing (~60 FPS cap): only sleep if the frame finished
+             * ahead of budget, otherwise just yield so 299 MHz isn't throttled. */
+            long elapsed = *rb->current_tick - current_update;
+            long target_ticks = HZ / 60;
+            if (target_ticks < 1)
+                target_ticks = 1;
+            if (elapsed < target_ticks)
+                rb->sleep(target_ticks - elapsed);
+            else
+                rb->yield();
+        }
+        else
+#endif
+            rb->yield();
 
         /*/ Handle buttons */
         button = rb->get_custom_action(CONTEXT_PLUGIN

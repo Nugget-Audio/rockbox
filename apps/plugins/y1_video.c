@@ -79,6 +79,54 @@ static void *g_lib_handle = NULL;
 static struct y1vid_api g_vid;
 static bool g_lib_ready = false;
 
+/* Unified InniLib video API capability probe (loaded from libinni.so) */
+typedef bool        (*fn_inni_video_available)(void);
+typedef bool        (*fn_inni_video_codec_supported)(int codec);
+typedef const char *(*fn_inni_video_backend_name)(void);
+
+static void *g_inni_handle = NULL;
+static bool g_inni_checked = false;
+static bool g_inni_ready = false;
+static fn_inni_video_available g_inni_available = NULL;
+static fn_inni_video_codec_supported g_inni_codec_supported = NULL;
+static fn_inni_video_backend_name g_inni_backend_name = NULL;
+
+static bool load_inni_video_api(void)
+{
+    if (g_inni_checked) return g_inni_ready;
+    g_inni_checked = true;
+
+    const char *candidates[] = {
+        "/mnt/sdcard/.system/lib/libinni.so",
+        "/mnt/sdcard/.system/lib/liby1.so",
+        "/media/sd/.system/lib/libinni.so",
+        "/media/sd/.system/lib/liby1.so",
+        ROCKBOX_DIR "/lib/libinni.so",
+        "/.system/lib/libinni.so",
+        NULL
+    };
+    for (int i = 0; candidates[i] != NULL; i++) {
+        g_inni_handle = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
+        if (g_inni_handle) break;
+    }
+    if (!g_inni_handle)
+        return false;
+
+    g_inni_available = (fn_inni_video_available)dlsym(g_inni_handle, "inni_video_available");
+    g_inni_codec_supported = (fn_inni_video_codec_supported)dlsym(g_inni_handle, "inni_video_codec_supported");
+    g_inni_backend_name = (fn_inni_video_backend_name)dlsym(g_inni_handle, "inni_video_backend_name");
+    if (!g_inni_available || !g_inni_codec_supported) {
+        dlclose(g_inni_handle);
+        g_inni_handle = NULL;
+        g_inni_available = NULL;
+        g_inni_codec_supported = NULL;
+        g_inni_backend_name = NULL;
+        return false;
+    }
+    g_inni_ready = true;
+    return true;
+}
+
 /* Audio streaming double buffer for Rockbox mixer channel (512 frames = 11.6ms at 44.1kHz) */
 #define PCM_CHUNK_FRAMES     512
 #define AUDIO_HW_LATENCY_MS  30
@@ -108,6 +156,8 @@ static uint16_t g_thumb_buf[Y1VID_THUMB_W * Y1VID_THUMB_H];
 static bool load_external_video_library(void)
 {
     if (g_lib_ready) return true;
+
+    (void)load_inni_video_api();
 
     const char *libm_candidates[] = {
         "/mnt/sdcard/.system/lib/libm.so.6",
@@ -855,6 +905,14 @@ static int play_single_video(const char *path, bool force_from_beginning)
     if (!load_external_video_library())
         return 0;
 
+    bool hw_h264 = load_inni_video_api() && g_inni_available &&
+                   g_inni_available() && g_inni_codec_supported &&
+                   g_inni_codec_supported(0);
+    const char *hw_backend = (hw_h264 && g_inni_backend_name) ?
+                             g_inni_backend_name() : NULL;
+    bool y2_hw = hw_h264 && hw_backend &&
+                 rb->strcmp(hw_backend, "y2-vdec") == 0;
+
     char actual_path[MAX_PATHNAME];
     rb->strlcpy(actual_path, path, sizeof(actual_path));
 
@@ -871,7 +929,7 @@ static int play_single_video(const char *path, bool force_from_beginning)
     memset(&probe_meta, 0, sizeof(probe_meta));
     g_vid.probe_metadata(actual_path, &probe_meta, NULL, 0, 0);
 
-    bool is_1080p = (probe_meta.width > 1280 || probe_meta.height > 720);
+    bool is_1080p = (probe_meta.width > 1280 || probe_meta.height > 720) && !y2_hw;
     char cached_path[MAX_PATHNAME];
     bool has_cache = is_1080p && find_cached_video_path(actual_path, cached_path, sizeof(cached_path));
 
@@ -943,7 +1001,7 @@ static int play_single_video(const char *path, bool force_from_beginning)
     memset(&meta, 0, sizeof(meta));
     g_vid.get_meta(ctx, &meta);
     if (meta.width > 1280 || meta.height > 720)
-        is_1080p = true;
+        is_1080p = !y2_hw;
     else
         is_1080p = false;
 
